@@ -28,7 +28,6 @@ tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
 open = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 lzma-rs = "0.3"
 tar = "0.4"
 zip = { version = "0.6", default-features = false, features = ["deflate"] }

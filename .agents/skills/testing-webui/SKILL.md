@@ -1,60 +1,41 @@
 ---
 name: testing-webui
-description: Test the girl-agent WebUI end-to-end locally. Use when verifying profile setup, profile selection, config, assistant, addons, logs, memory, and runtime controls.
+description: Test the girl-agent WebUI end-to-end locally. Use when verifying first-run setup, chat in the browser, memory, diary, relationship, settings, pace and Telegram connection.
 ---
 
 # girl-agent WebUI Testing
 
-## Devin Secrets Needed
+## Secrets
 
-- `CLAUDEHUB_API_KEY`: API key for ClaudeHub LLM testing. Use it as a temporary/session secret unless the user explicitly saves it.
-- `TELEGRAM_BOT_TOKEN`: BotFather token for full runtime start/send testing.
-- `TELEGRAM_USERBOT_PHONE`, `TELEGRAM_USERBOT_API_ID`, `TELEGRAM_USERBOT_API_HASH`, and `_2FA_TELEGRAM_USERBOT`: only needed for real userbot login testing.
+- `CLAUDEHUB_API_KEY`: model key for real conversations (provider `claudehub`, model `claude-sonnet-5-6`).
+- `TELEGRAM_BOT_TOKEN`: BotFather token for bot mode.
+- `TELEGRAM_USERBOT_PHONE`, `TELEGRAM_USERBOT_API_ID`, `TELEGRAM_USERBOT_API_HASH`, `_2FA_TELEGRAM_USERBOT`: only for a real account login.
 
-Do not write real API keys, bot tokens, phone codes, or 2FA values into reports, screenshots, commits, or skill files.
+Never write real keys, tokens, phone codes or 2FA values into reports, screenshots, commits or skill files.
 
-## Local Setup
+## Local setup
 
-1. From repo root, install dependencies:
-   ```bash
-   npm install
-   ```
-2. Build and typecheck before runtime testing:
-   ```bash
-   npm run typecheck
-   npm run build
-   ```
-3. Start WebUI with an isolated test data directory:
-   ```bash
-   GIRL_AGENT_DATA=/home/ubuntu/girl-agent-test-data GIRL_AGENT_PORT=3000 npm run start -- --no-browser
-   ```
-4. Open `http://127.0.0.1:3000` in Chrome.
-
-## Useful API Smoke Checks
-
-Run these before recording UI tests to verify the server can reach seeded profiles:
+Needs Node.js 22.13 or newer.
 
 ```bash
-curl -sS http://127.0.0.1:3000/api/profiles | python3 -m json.tool
-curl -i http://127.0.0.1:3000/api/profiles/<slug>
+npm install
+npm run typecheck && npm test && npm run build
+GIRL_AGENT_DATA="$(mktemp -d)" npm start -- --no-browser --port 3000
 ```
 
-If `/api/profiles` lists profiles but `/api/profiles/<slug>` returns route-level `404 {"error":"not found","path":...}`, profile-dependent UI flows will be blocked. In that case, focus the test on proving the dynamic-route blocker and mark config, memory, logs, assistant apply, and runtime controls as blocked.
+Open `http://127.0.0.1:3000`. On localhost there is no password. With `--host 0.0.0.0` a password is required: `GIRL_AGENT_PASSWORD`, otherwise it is printed in the log and stored in `<data>/webui-password`.
 
-## Primary UI Flow
+Smoke check: `curl -fsS http://127.0.0.1:3000/api/health`.
 
-1. Verify an existing profile appears in the sidebar and becomes active.
-2. Open Logs and confirm a status card is shown for that profile.
-3. Open Configuration and run the LLM connection test using ClaudeHub/Sonnet when a valid `CLAUDEHUB_API_KEY` is available.
-4. Use AI assistant to request a concrete config change, e.g. `ignoreTendency=12`, then click the tool card's apply button and refresh to verify persistence.
-5. Use Setup Flow to create a new profile; verify it appears in the picker and becomes active after finish.
-6. Check Addons marketplace and Diagnostics as static/no-profile pages if profile activation is blocked.
+## Primary flow
 
-## Recording Guidance
+1. Empty data dir: choose who she is (a preset or your own words), paste a model key, send the first message in the browser. No Telegram involved.
+2. Set the pace to instant ("сразу") so replies do not wait for her real-life schedule.
+3. Check the main screen: what she is doing now, her day, mood, chat.
+4. Memory: edit and delete a note, reload, confirm it persisted.
+5. Diary and relationship render with real data.
+6. Switch pace back to "как в жизни", send a message while she is busy or asleep: the "почему молчит" answer and the "Разбудить" button must work.
+7. Settings survive a restart of the process. Delete a profile: it moves to `<data>/.trash/`.
+8. Telegram (only with secrets): connect a bot or an account from the UI, send a message from another account.
 
-- Maximize Chrome before recording:
-  ```bash
-  sudo apt-get install -y wmctrl 2>/dev/null; wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz
-  ```
-- Add recording annotations for profile load, setup completion, each failed assertion, and any static page that still works.
-- Include screenshots of visible toasts/error states and attach a markdown test report with inline images.
+Also try: wrong model key, model server offline, reload while she is typing, a narrow mobile viewport. Typed text must never be lost.

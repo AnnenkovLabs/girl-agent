@@ -1,262 +1,192 @@
-import { Bot } from "grammy";
-import path from "node:path";
+import http from "node:http";
+import https from "node:https";
+import { Bot, GrammyError, HttpError, type BotConfig, type Context } from "grammy";
+import type { Message as TgMessage, ReactionTypeEmoji } from "grammy/types";
 import { SocksProxyAgent } from "socks-proxy-agent";
-import type { ProfileConfig } from "../types.js";
-import type { IncomingMedia, IncomingMessage, TgAdapter } from "./index.js";
-import { hasSpoilers, toHtmlWithSpoilers } from "./markdown.js";
-import { normalizeBotReactionEmoji } from "./reactions.js";
+import type { Channel, Incoming, Self } from "../channel.js";
+import type { GirlConfig } from "../config.js";
+import type { Media } from "../db.js";
+import { NoLink } from "./proxy.js";
 
-export function makeBotAdapter(cfg: ProfileConfig): TgAdapter {
-  const token = cfg.telegram.botToken;
-  if (!token) throw new Error("BOT_TOKEN missing");
-  const bot = new Bot(token, botConfig(cfg));
-  let selfInfo: { username?: string; displayName?: string } = {};
+const MAX_IMAGE = 8 * 1024 * 1024;
 
-  return {
-    async start(onMessage) {
-      bot.on("message", async (ctx) => {
-        const media = await detectBotMedia(bot, token, ctx.message as any);
-        const text = ctx.message.text ?? ctx.message.caption ?? "";
-        if (!text && !media) return;
-        const msg: IncomingMessage = {
-          text,
-          fromId: ctx.from?.id ?? 0,
-          chatId: ctx.chat.id,
-          messageId: ctx.message.message_id,
-          isPrivate: ctx.chat.type === "private",
-          fromName: ctx.from?.first_name,
-          media,
-          replyTo: botReplyContext(ctx.message as any),
-          forward: botForwardContext(ctx.message as any)
-        };
-        await onMessage(msg);
-      });
-      // Эмодзи-реакции юзера на её сообщения (Issue #76 / Task #16).
-      bot.on("message_reaction", async (ctx) => {
-        const upd = ctx.update.message_reaction as any;
-        if (!upd) return;
-        const newEmoji = (upd.new_reaction ?? []).find((r: any) => r.type === "emoji")?.emoji;
-        const oldEmoji = (upd.old_reaction ?? []).find((r: any) => r.type === "emoji")?.emoji;
-        const removed = !newEmoji && !!oldEmoji;
-        const emoji = newEmoji ?? oldEmoji;
-        if (!emoji) return;
-        const msg: IncomingMessage = {
-          text: "",
-          fromId: upd.user?.id ?? 0,
-          chatId: upd.chat.id,
-          messageId: upd.message_id,
-          isPrivate: upd.chat.type === "private",
-          fromName: upd.user?.first_name,
-          emojiReaction: {
-            emoji,
-            targetMessageId: upd.message_id,
-            removed
-          }
-        };
-        await onMessage(msg).catch(() => {});
-      });
-      // Сначала init() — упадёт быстро при невалидном токене / сетевом блоке.
-      // Без этого bot.start().catch выше глотал ошибки молча и юзер видел
-      // лишь "Telegram bot запущен", при том что апдейты не приходили.
-      try {
-        await bot.init();
-      } catch (e) {
-        throw new Error(`Telegram bot init failed: ${(e as Error)?.message ?? e}. Проверь BOT_TOKEN (BotFather), доступ к api.telegram.org и что другой инстанс бота не держит long-polling.`);
-      }
-      const me = bot.botInfo;
-      selfInfo = {
-        username: me.username ?? undefined,
-        displayName: [me.first_name, me.last_name].filter(Boolean).join(" ") || undefined
-      };
-      // Запускаем long-polling в фоне. Если оно упадёт (Conflict / 401 / сеть) —
-      // пишем в stderr, чтобы юзер реально видел причину, а не молчаливый рестарт.
-      // allowed_updates: включаем message_reaction и все базовые подписки.
-      bot.start({
-        drop_pending_updates: true,
-        allowed_updates: ["message", "edited_message", "callback_query", "message_reaction"]
-      }).catch((e: Error) => {
-        process.stderr.write(`[bot] long-polling stopped: ${e?.message ?? e}\n`);
-      });
-    },
-    async sendText(chatId, text) {
-      if (hasSpoilers(text)) {
-        try {
-          const msg = await bot.api.sendMessage(chatId as number, toHtmlWithSpoilers(text), { parse_mode: "HTML" });
-          return msg.message_id;
-        } catch { /* fall through to plain text */ }
-      }
-      const msg = await bot.api.sendMessage(chatId as number, text);
-      return msg.message_id;
-    },
-    async setTyping(chatId, on) {
-      if (on) {
-        try { await bot.api.sendChatAction(chatId as number, "typing"); } catch { /* */ }
-      }
-    },
-    async setReaction(chatId, messageId, emoji) {
-      // Telegram Bot API принимает только ограниченный список эмодзи. Если пришёл не из
-      // списка (например 😏, 🙄, 🥺) — нормализуем в близкий доступный, иначе setMessageReaction
-      // молча отдаст 400 и реакция не появится у пользователя.
-      const normalized = normalizeBotReactionEmoji(emoji);
-      if (!normalized) {
-        process.stderr.write(`[bot] reaction "${emoji}" не поддерживается Bot API и нет замены — пропускаем\n`);
+export class BotChannel implements Channel {
+  private bot: Bot;
+  private stopped = false;
+  private root: string;
+
+  constructor(private cfg: GirlConfig) {
+    const token = cfg.telegram.botToken;
+    if (!token) throw new Error("Не указан токен бота. Его выдаёт @BotFather.");
+    this.root = (cfg.telegram.botApi?.apiRoot || "https://api.telegram.org").replace(/\/+$/, "");
+    this.bot = new Bot(token, { client: { apiRoot: this.root, baseFetchConfig: this.fetchConfig() } } as BotConfig<Context>);
+  }
+
+  private fetchConfig(): Record<string, unknown> {
+    const p = this.cfg.telegram.proxy;
+    if (!p) return {};
+    if (p.MTProxy) throw new Error("Боту нужен SOCKS5-прокси: MTProto-прокси работает только с обычным аккаунтом.");
+    const auth = p.username ? `${encodeURIComponent(p.username)}:${encodeURIComponent(p.password ?? "")}@` : "";
+    return { agent: new SocksProxyAgent(`socks${p.socksType === 4 ? "4a" : "5h"}://${auth}${p.ip}:${p.port}`), compress: true };
+  }
+
+  async start(onEvent: (e: Incoming) => void, onProblem: (text: string | undefined) => void): Promise<Self> {
+    const from = (u: { id: number; first_name: string; last_name?: string }) =>
+      ({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ") });
+
+    this.bot.on("message", async ctx => {
+      const m = ctx.message;
+      if (ctx.chat.type !== "private" || !ctx.from || ctx.from.is_bot) return;
+      const text = m.text ?? m.caption ?? "";
+      if (/^\/start\b/.test(text)) {
+        // человек нажал кнопку, а не написал ей: пусть чат начнётся с его слов
+        onEvent({ type: "typing", from: from(ctx.from) });
         return;
       }
+      const media = await this.media(m);
+      if (m.sticker?.emoji) onEvent({ type: "sticker-learned", from: from(ctx.from), emoji: m.sticker.emoji, fileId: m.sticker.file_id });
+      if (!text && !media) return;
+      onEvent({
+        type: "message", from: from(ctx.from), tg: m.message_id, text, media,
+        replyTg: m.reply_to_message?.message_id, forwardedFrom: forwardedFrom(m)
+      });
+    });
+    this.bot.on("edited_message", ctx => {
+      const m = ctx.editedMessage;
+      if (ctx.chat.type === "private" && ctx.from) onEvent({ type: "edit", from: from(ctx.from), tg: m.message_id, text: m.text ?? m.caption ?? "" });
+    });
+    this.bot.on("message_reaction", ctx => {
+      const r = ctx.messageReaction;
+      if (r.chat.type !== "private" || !r.user) return;
+      const emoji = r.new_reaction.find(x => x.type === "emoji") as ReactionTypeEmoji | undefined;
+      onEvent({ type: "reaction", from: from(r.user), tg: r.message_id, emoji: emoji?.emoji });
+    });
+    this.bot.catch(e => onProblem(`Telegram: ${human(e.error)}`));
+
+    try {
+      await this.bot.init();
+    } catch (e) {
+      throw e instanceof HttpError ? new NoLink(human(e)) : new Error(human(e));
+    }
+    void this.poll(onProblem);
+    return { id: this.bot.botInfo.id, username: this.bot.botInfo.username, name: this.bot.botInfo.first_name };
+  }
+
+  /** Связь может пропасть на час: поднимаемся сами, а не ждём, что человек заметит. */
+  private async poll(onProblem: (text: string | undefined) => void): Promise<void> {
+    for (let wait = 3000; !this.stopped; wait = Math.min(wait * 2, 60_000)) {
       try {
-        await bot.api.setMessageReaction(chatId as number, messageId, [
-          { type: "emoji", emoji: normalized as any }
-        ]);
+        await this.bot.start({
+          allowed_updates: ["message", "edited_message", "message_reaction"],
+          onStart: () => { wait = 3000; onProblem(undefined); }
+        });
+        return;
       } catch (e) {
-        // Не глотаем молча: пишем в stderr, чтобы можно было увидеть причину
-        // ("chat not found", "REACTION_INVALID", "PEER_REACTIONS_DISABLED" и т.п.).
-        process.stderr.write(`[bot] setMessageReaction("${normalized}", chat=${chatId}, msg=${messageId}) failed: ${(e as Error)?.message ?? e}\n`);
+        if (this.stopped) return;
+        onProblem(human(e));
+        await new Promise(r => setTimeout(r, wait));
       }
-    },
-    async editText(chatId, messageId, newText) {
-      try {
-        if (hasSpoilers(newText)) {
-          await bot.api.editMessageText(chatId as number, messageId, toHtmlWithSpoilers(newText), { parse_mode: "HTML" });
-        } else {
-          await bot.api.editMessageText(chatId as number, messageId, newText);
-        }
-      } catch { /* msg too old, deleted, no perms etc */ }
-    },
-    async sendSticker(chatId, fileId) {
-      await bot.api.sendSticker(chatId as number, fileId);
-    },
-    getSelf() {
-      return selfInfo;
-    },
-    async stop() {
-      await bot.stop();
-    }
-  };
-}
-
-function botReplyContext(message: any): IncomingMessage["replyTo"] {
-  const reply = message.reply_to_message;
-  if (!reply) return undefined;
-  const text = reply.text ?? reply.caption ?? "";
-  return {
-    messageId: reply.message_id,
-    text: text || undefined,
-    fromId: reply.from?.id,
-    fromName: reply.from?.first_name,
-    media: detectBotMediaSync(reply)
-  };
-}
-
-function botForwardContext(message: any): IncomingMessage["forward"] {
-  const origin = message.forward_origin;
-  if (!origin) return undefined;
-  if (origin.type === "user") {
-    return {
-      fromId: origin.sender_user?.id,
-      fromName: origin.sender_user?.first_name,
-      date: typeof origin.date === "number" ? new Date(origin.date * 1000).toISOString() : undefined
-    };
-  }
-  if (origin.type === "hidden_user") {
-    return {
-      fromName: origin.sender_user_name,
-      date: typeof origin.date === "number" ? new Date(origin.date * 1000).toISOString() : undefined
-    };
-  }
-  if (origin.type === "chat") {
-    return {
-      fromName: origin.sender_chat?.title,
-      date: typeof origin.date === "number" ? new Date(origin.date * 1000).toISOString() : undefined
-    };
-  }
-  if (origin.type === "channel") {
-    return {
-      messageId: origin.message_id,
-      fromName: origin.chat?.title,
-      date: typeof origin.date === "number" ? new Date(origin.date * 1000).toISOString() : undefined
-    };
-  }
-  return undefined;
-}
-
-function detectBotMediaSync(message: any): IncomingMedia | undefined {
-  const caption = message.caption || undefined;
-  if (message.photo) return { kind: "photo", caption, fileId: message.photo.at(-1)?.file_id };
-  if (message.voice) return { kind: "voice", caption, fileId: message.voice.file_id, mimeType: message.voice.mime_type };
-  if (message.video_note) return { kind: "video_note", caption, fileId: message.video_note.file_id };
-  if (message.video) return { kind: "video", caption, fileId: message.video.file_id, mimeType: message.video.mime_type };
-  if (message.sticker) return { kind: "sticker", caption, fileId: message.sticker.file_id, emoji: message.sticker.emoji };
-  if (message.document) return { kind: "document", caption, fileId: message.document.file_id, mimeType: message.document.mime_type };
-  return undefined;
-}
-
-async function detectBotMedia(bot: Bot, token: string, message: any): Promise<IncomingMedia | undefined> {
-  if (message.photo?.length) {
-    const p = message.photo[message.photo.length - 1];
-    const out: IncomingMedia = { kind: "photo", caption: message.caption, fileId: p.file_id, mimeType: "image/jpeg" };
-    await hydrateBotImage(bot, token, out);
-    return out;
-  }
-  if (message.voice) return { kind: "voice", caption: message.caption, fileId: message.voice.file_id, mimeType: message.voice.mime_type };
-  if (message.video_note) return { kind: "video_note", fileId: message.video_note.file_id };
-  if (message.video) return { kind: "video", caption: message.caption, fileId: message.video.file_id, mimeType: message.video.mime_type };
-  if (message.sticker) {
-    const out: IncomingMedia = { kind: "sticker", fileId: message.sticker.file_id, emoji: message.sticker.emoji, mimeType: message.sticker.mime_type };
-    if (!message.sticker.is_animated && !message.sticker.is_video) await hydrateBotImage(bot, token, out);
-    return out;
-  }
-  if (message.document) return { kind: "document", caption: message.caption, fileId: message.document.file_id, mimeType: message.document.mime_type };
-  return undefined;
-}
-
-async function hydrateBotImage(bot: Bot, token: string, media: IncomingMedia): Promise<void> {
-  if (!media.fileId) return;
-  try {
-    const file = await bot.api.getFile(media.fileId);
-    if (!file.file_path) return;
-    const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) return;
-    const buf = Buffer.from(await res.arrayBuffer());
-    media.base64 = buf.toString("base64");
-    media.mimeType = media.mimeType ?? mimeTypeForTelegramPath(file.file_path);
-  } catch { /* ignore media download failures */ }
-}
-
-function mimeTypeForTelegramPath(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === ".png") return "image/png";
-  if (ext === ".gif") return "image/gif";
-  if (ext === ".webp") return "image/webp";
-  return "image/jpeg";
-}
-
-function botConfig(cfg: ProfileConfig): ConstructorParameters<typeof Bot>[1] {
-  const client: NonNullable<ConstructorParameters<typeof Bot>[1]>["client"] = {};
-  const apiRoot = normalizeBotApiRoot(cfg.telegram.botApi?.apiRoot ?? process.env.GIRL_AGENT_BOT_API_ROOT);
-  if (apiRoot) client.apiRoot = apiRoot;
-  const proxy = cfg.telegram.proxy;
-  if (proxy) {
-    if (proxy.MTProxy) {
-      process.stderr.write("[bot] MTProxy не поддерживается Bot API; используй socks5:// или botApi.apiRoot\n");
-    } else {
-      client.baseFetchConfig = {
-        agent: new SocksProxyAgent(botSocksProxyUrl(proxy))
-      } as NonNullable<typeof client.baseFetchConfig>;
     }
   }
-  return Object.keys(client).length ? { client } : undefined;
+
+  private async media(m: TgMessage): Promise<(Omit<Media, "file"> & { data?: Buffer }) | undefined> {
+    if (m.photo) {
+      const best = m.photo.filter(p => (p.file_size ?? 0) < MAX_IMAGE).at(-1) ?? m.photo.at(-1)!;
+      return { kind: "photo", mime: "image/jpeg", data: await this.download(best.file_id) };
+    }
+    if (m.sticker) {
+      const id = m.sticker.is_animated || m.sticker.is_video ? m.sticker.thumbnail?.file_id : m.sticker.file_id;
+      const data = id ? await this.download(id) : undefined;
+      return { kind: "sticker", emoji: m.sticker.emoji, mime: data && imageMime(data), data };
+    }
+    if (m.voice || m.audio) return { kind: "voice" };
+    if (m.video_note) return { kind: "video_note" };
+    if (m.video || m.animation) return { kind: "video" };
+    if (m.document) {
+      const image = m.document.mime_type?.startsWith("image/") && (m.document.file_size ?? 0) < MAX_IMAGE;
+      return image
+        ? { kind: "photo", mime: m.document.mime_type, data: await this.download(m.document.file_id) }
+        : { kind: "document" };
+    }
+    return undefined;
+  }
+
+  private async download(fileId: string): Promise<Buffer | undefined> {
+    try {
+      const f = await this.bot.api.getFile(fileId);
+      return await get(`${this.root}/file/bot${this.cfg.telegram.botToken}/${f.file_path}`, this.fetchConfig().agent as SocksProxyAgent | undefined);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.bot.isRunning()) await this.bot.stop();
+  }
+
+  async send(chatId: number, text: string, replyTg?: number): Promise<number> {
+    const m = await this.bot.api.sendMessage(chatId, text, replyTg ? { reply_parameters: { message_id: replyTg, allow_sending_without_reply: true } } : {});
+    return m.message_id;
+  }
+
+  async typing(chatId: number): Promise<void> {
+    await this.bot.api.sendChatAction(chatId, "typing");
+  }
+
+  async read(): Promise<void> { /* у ботов нет галочек о прочтении */ }
+
+  async react(chatId: number, tg: number, emoji: string): Promise<void> {
+    await this.bot.api.setMessageReaction(chatId, tg, [{ type: "emoji", emoji: emoji.replace(/\uFE0F/g, "") as ReactionTypeEmoji["emoji"] }]);
+  }
+
+  async edit(chatId: number, tg: number, text: string): Promise<void> {
+    await this.bot.api.editMessageText(chatId, tg, text);
+  }
+
+  async remove(chatId: number, tg: number[]): Promise<void> {
+    for (let i = 0; i < tg.length; i += 100) await this.bot.api.deleteMessages(chatId, tg.slice(i, i + 100));
+  }
+
+  async sticker(chatId: number, fileId: string): Promise<number> {
+    return (await this.bot.api.sendSticker(chatId, fileId)).message_id;
+  }
 }
 
-function normalizeBotApiRoot(raw: string | undefined): string | undefined {
-  const value = raw?.trim();
-  if (!value) return undefined;
-  return value.replace(/\/+$/, "");
+function get(url: string, agent?: SocksProxyAgent): Promise<Buffer | undefined> {
+  return new Promise((done, fail) => {
+    (url.startsWith("https:") ? https : http).get(url, { agent, timeout: 30_000 }, res => {
+      const parts: Buffer[] = [];
+      res.on("data", (d: Buffer) => parts.push(d));
+      res.on("end", () => done(res.statusCode === 200 ? Buffer.concat(parts) : undefined));
+      res.on("error", fail);
+    }).on("error", fail).on("timeout", function (this: http.ClientRequest) { this.destroy(new Error("timeout")); });
+  });
 }
 
-function botSocksProxyUrl(proxy: NonNullable<ProfileConfig["telegram"]["proxy"]>): string {
-  const proto = proxy.socksType === 4 ? "socks4" : "socks5";
-  const auth = proxy.username
-    ? `${encodeURIComponent(proxy.username)}${proxy.password ? `:${encodeURIComponent(proxy.password)}` : ""}@`
-    : "";
-  return `${proto}://${auth}${proxy.ip}:${proxy.port}`;
+function forwardedFrom(m: TgMessage): string | undefined {
+  const o = m.forward_origin;
+  if (!o) return undefined;
+  if (o.type === "user") return o.sender_user.first_name;
+  if (o.type === "hidden_user") return o.sender_user_name;
+  if (o.type === "channel") return o.chat.title;
+  return "title" in o.sender_chat ? o.sender_chat.title : "кого-то";
+}
+
+export function imageMime(data: Buffer): string | undefined {
+  if (data[0] === 0xff && data[1] === 0xd8) return "image/jpeg";
+  if (data.subarray(1, 4).toString() === "PNG") return "image/png";
+  if (data.subarray(8, 12).toString() === "WEBP") return "image/webp";
+  if (data.subarray(0, 3).toString() === "GIF") return "image/gif";
+  return undefined;
+}
+
+function human(e: unknown): string {
+  if (e instanceof GrammyError) {
+    if (e.error_code === 401 || e.error_code === 404) return "Telegram не принял токен. Скопируй его из @BotFather ещё раз.";
+    if (e.error_code === 409) return "Этот бот уже запущен в другом месте. Останови вторую копию.";
+    return `Telegram: ${e.description}`;
+  }
+  if (e instanceof HttpError) return "Нет связи с Telegram. Если он у тебя заблокирован, укажи прокси или свой адрес Bot API в окне подключения.";
+  return e instanceof Error ? e.message : String(e);
 }

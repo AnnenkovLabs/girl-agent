@@ -14,31 +14,38 @@ concurrency:
   group: auto-release
   cancel-in-progress: false
 
+env:
+  # Ключи приложения Telegram: с ними людям не нужен my.telegram.org.
+  GIRL_AGENT_TG_API_ID: ${{ secrets.GIRL_AGENT_TG_API_ID }}
+  GIRL_AGENT_TG_API_HASH: ${{ secrets.GIRL_AGENT_TG_API_HASH }}
+
 jobs:
   release:
     name: Check for changes and release
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
 
-      - name: Check for new commits since last tag
+      # mode=patch: обычный релиз, версия поднимается сама.
+      # mode=manual: версию в package.json подняли руками, релизим ровно её.
+      - name: Check what to release
         id: check
         shell: bash
         run: |
-          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
 
           if [ -z "$LAST_TAG" ]; then
             echo "No previous tags found"
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -46,18 +53,44 @@ jobs:
 
           if [ "$COMMIT_COUNT" -eq 0 ]; then
             echo "No new commits since $LAST_TAG"
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           echo "$COMMIT_COUNT new commit(s) since $LAST_TAG"
-          echo "has_changes=true" >> "$GITHUB_OUTPUT"
-          echo "last_tag=$LAST_TAG" >> "$GITHUB_OUTPUT"
-
           git log "${LAST_TAG}..HEAD" --pretty=format:'- %s' > /tmp/commits.txt
 
+          VERSION=$(node -p "require('./package.json').version")
+          LAST_VERSION="${LAST_TAG#v}"
+
+          if [ "$VERSION" != "$LAST_VERSION" ] && [ "$(printf '%s\n%s\n' "$LAST_VERSION" "$VERSION" | sort -V | tail -n 1)" = "$VERSION" ]; then
+            if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+              echo "::error::Тег v$VERSION уже есть, но не в истории master"
+              exit 1
+            fi
+
+            # секция "## 1.0.0" (или "## [1.0.0]", "## v1.0.0") из CHANGELOG.md
+            awk -v v="$VERSION" '
+              /^## / { if (found) exit; h = $2; gsub(/^\[?v?|\]$/, "", h); if (h == v) { found = 1; next } }
+              found
+            ' CHANGELOG.md > /tmp/release_notes.md
+
+            if ! grep -q '[^[:space:]]' /tmp/release_notes.md; then
+              echo "::error::В CHANGELOG.md нет секции для $VERSION"
+              exit 1
+            fi
+
+            echo "mode=manual" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=patch" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify before tagging
+        if: steps.check.outputs.mode != ''
+        run: npm ci && npm run typecheck && npm test && npm run build
+
       - name: Bump patch version
-        if: steps.check.outputs.has_changes == 'true'
+        if: steps.check.outputs.mode == 'patch'
         id: bump
         shell: bash
         run: |
@@ -67,7 +100,7 @@ jobs:
           echo "Bumped to $NEW_VERSION"
 
       - name: Generate changelog entry
-        if: steps.check.outputs.has_changes == 'true'
+        if: steps.check.outputs.mode == 'patch'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
@@ -121,7 +154,7 @@ jobs:
               ]
             }')
 
-            HTTP_RESPONSE=$(curl -sS -L -w "\n%{http_code}" \
+            HTTP_RESPONSE=$(curl -sS -L --max-time 120 -w "\n%{http_code}" \
               "https://models.github.ai/inference/chat/completions" \
               -H "Accept: application/vnd.github+json" \
               -H "Authorization: Bearer $GITHUB_TOKEN" \
@@ -165,7 +198,7 @@ jobs:
           generate_fallback
 
       - name: Update CHANGELOG.md
-        if: steps.check.outputs.has_changes == 'true'
+        if: steps.check.outputs.mode == 'patch'
         shell: bash
         run: |
           VERSION="${{ steps.bump.outputs.version }}"
@@ -189,27 +222,51 @@ jobs:
           mv CHANGELOG.tmp CHANGELOG.md
 
       - name: Commit, tag, and push
-        if: steps.check.outputs.has_changes == 'true'
+        if: steps.check.outputs.mode != ''
         shell: bash
+        env:
+          MODE: ${{ steps.check.outputs.mode }}
+          VERSION: ${{ steps.check.outputs.version || steps.bump.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${{ steps.bump.outputs.version }}"
-
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          git add package.json package-lock.json CHANGELOG.md
-          git commit -m "chore(release): v${VERSION}"
+          if [ "$MODE" = "patch" ]; then
+            git add package.json package-lock.json CHANGELOG.md
+            git commit -m "chore(release): v${VERSION}"
+          fi
+
           git tag "v${VERSION}"
-          git push origin master --tags
+          # atomic: если master успел уехать вперёд, не останется тега без коммита
+          git push --atomic origin HEAD:master "refs/tags/v${VERSION}"
 
-      - name: Trigger docker publish
-        if: steps.check.outputs.has_changes == 'true'
-        run: gh workflow run "Publish docker image" --ref master
-        env:
-          GH_TOKEN: ${{ github.token }}
+          # README и install.sh ставят girl-agent.tgz из последнего релиза, поэтому файл нужен в каждом
+          NOTES=/tmp/release_notes.md
+          [ "$MODE" = "manual" ] || NOTES=/tmp/changelog_entry.txt
+          mv "$(npm pack --silent | tail -n 1)" /tmp/girl-agent.tgz
+          gh release create "v${VERSION}" /tmp/girl-agent.tgz --verify-tag --title "v${VERSION}" --notes-file "$NOTES"
 
-      - name: Trigger npm publish
-        if: steps.check.outputs.has_changes == 'true'
-        run: gh workflow run "Publish to npm" --ref master
+      # Тег, запушенный с GITHUB_TOKEN, сам другие workflow не запускает.
+      - name: Publish docker image and npm package
+        if: steps.check.outputs.mode != ''
+        shell: bash
         env:
+          VERSION: ${{ steps.check.outputs.version || steps.bump.outputs.version }}
           GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run docker-publish.yml --ref "v${VERSION}"
+          gh workflow run npm-publish.yml --ref "v${VERSION}"
+
+          # ждём npm, чтобы упавшая публикация красила и этот запуск
+          RUN_ID=""
+          for _ in $(seq 30); do
+            sleep 5
+            RUN_ID=$(gh run list --workflow npm-publish.yml --branch "v${VERSION}" --limit 1 --json databaseId -q '.[].databaseId')
+            [ -n "$RUN_ID" ] && break
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::Публикация в npm не запустилась"
+            exit 1
+          fi
+          gh run watch "$RUN_ID" --exit-status

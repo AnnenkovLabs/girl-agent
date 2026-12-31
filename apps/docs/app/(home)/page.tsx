@@ -6,10 +6,7 @@ import {
   HeartHandshake,
   MessagesSquare,
   Moon,
-  Puzzle,
   Sparkles,
-  Terminal,
-  Workflow,
 } from "lucide-react";
 
 export default function HomePage() {
@@ -20,27 +17,26 @@ export default function HomePage() {
           docs · girl-agent
         </span>
         <h1 className="text-4xl font-bold tracking-tight md:text-6xl">
-          ИИ-девушка в&nbsp;Telegram,
+          ИИ-девушка,
           <br />
-          которая ведёт&nbsp;себя как&nbsp;человек
+          у&nbsp;которой есть своя жизнь
         </h1>
         <p className="max-w-2xl text-lg text-fd-muted-foreground">
-          Пишет с маленькой буквы, иногда игнорит, спит, обижается, помнит вчерашнее. Без
-          «конечно, я понимаю», без markdown, без AI-повадок. Полное руководство — от установки в
-          одну команду до архитектуры движка.
+          У неё свой день, сон, настроение и память. Она бывает занята, обижается и пишет первой.
+          Разговаривать можно прямо в браузере, Telegram по желанию.
         </p>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
           <Link
             href="/docs/users/quick-start"
             className="inline-flex items-center gap-2 rounded-md bg-fd-primary px-5 py-2.5 text-sm font-medium text-fd-primary-foreground transition hover:opacity-90"
           >
-            Начать за&nbsp;5&nbsp;минут <ArrowRight className="h-4 w-4" />
+            Быстрый старт <ArrowRight className="h-4 w-4" />
           </Link>
           <Link
             href="/docs/developers"
             className="inline-flex items-center gap-2 rounded-md border border-fd-border bg-fd-secondary px-5 py-2.5 text-sm font-medium transition hover:bg-fd-secondary/80"
           >
-            Документация для разработчиков <Code2 className="h-4 w-4" />
+            Разработчикам <Code2 className="h-4 w-4" />
           </Link>
         </div>
       </section>
@@ -50,56 +46,43 @@ export default function HomePage() {
           href="/docs/users"
           accent="from-pink-500/15 via-pink-500/5"
           icon={<Sparkles className="h-7 w-7" />}
-          title="Для пользователей"
-          subtitle="не близко к коду — нормально"
-          description="Установка в одну команду, мастер настройки в WebUI, выбор LLM, профили общения, расписание и сон. Всё, чтобы запустить и не сломать."
+          title="Пользоваться"
+          subtitle="без кода"
+          description="От первого разговора до сервера, который работает круглые сутки."
           bullets={[
-            "Установка: одна команда, без node на машине",
-            "WebUI на http://localhost:3000",
-            "Bot-режим и userbot (MTProto)",
-            "Профили: милая, альтушка, болтушка и др.",
-            "Стадии отношений и реализм-модули",
+            "Запуск через npm или Docker",
+            "Telegram: бот или обычный аккаунт",
+            "Провайдеры и локальные модели",
+            "Характер, сон, расписание",
+            "Что делать, если сломалось",
           ]}
         />
         <TrackCard
           href="/docs/developers"
           accent="from-violet-500/15 via-violet-500/5"
           icon={<Code2 className="h-7 w-7" />}
-          title="Для разработчиков"
-          subtitle="полная картина под капотом"
-          description="Архитектура движка: presence, behavior-tick, memory-palace, agenda, conflict. REST API, WebSocket, формат аддонов .gaa, миграции, headless-режим."
-          bullets={[
-            "Архитектура слоёв и runtime.ts",
-            "REST API + WebSocket логи",
-            "Формат .gaa аддонов и манифест",
-            "Headless JSON-events режим",
-            "Миграции, presets, MCP",
-          ]}
+          title="Разработчикам"
+          subtitle="под капотом"
+          description="Как устроен ход, как она живёт свой день и как помочь проекту."
+          bullets={["Цикл хода", "Движок жизни", "Теги ответа", "Headless-протокол"]}
         />
       </section>
 
       <section className="grid gap-4 md:grid-cols-3">
-        <Feature icon={<Bot />} title="Realism-движок" desc="Presence, sleep, busy schedule, daily-life — не одна большая модель, а слои состояния." />
-        <Feature icon={<HeartHandshake />} title="Стадии отношений" desc="9 стадий от «дала тг» до «давно вместе». Каждая со своими счётчиками и поведением." />
-        <Feature icon={<MessagesSquare />} title="Anti-AI prompt" desc="Запрет markdown, «конечно», эмодзи-рядов, вопросов в конце. Реальный тг-стиль." />
-        <Feature icon={<Moon />} title="Спит ночью" desc="`:wake` чтобы разбудить, иначе шанс ответа низкий. Чёткий sleep window." />
-        <Feature icon={<Puzzle />} title="Аддоны .gaa" desc="Zip-архив с manifest.json, файлами, патчем конфига, темой и install-скриптом." />
-        <Feature icon={<Workflow />} title="Server / headless" desc="systemd, Docker, CI/CD — без TTY, через env-vars и --print-config." />
-        <Feature icon={<Terminal />} title="CLI и WebUI" desc="React/Vite WebUI на 3000 порту, плюс быстрые команды через npx girl-agent." />
-        <Feature icon={<Sparkles />} title="15+ LLM" desc="OpenAI, Anthropic, ClaudeHub, Groq, DeepSeek, Mistral, Gemini, xAI, Ollama и др." />
-        <Feature icon={<Code2 />} title="Open-source" desc="TypeScript, Node 18.18+, ESM, React, Grammy, telegram (MTProto)." />
+        <Feature icon={<Moon />} title="Свой день" desc="Подъём, занятия, сон. Телефон она берёт, когда ей удобно." />
+        <Feature icon={<HeartHandshake />} title="Отношения" desc="9 стадий, пять чувств и обиды, которые не проходят по кнопке." />
+        <Feature icon={<MessagesSquare />} title="Память" desc="Помнит важное и ведёт дневник. Всё можно посмотреть, поправить и удалить." />
+        <Feature icon={<Bot />} title="Один запрос на ответ" desc="Claude, GPT, Gemini и другие или локальная модель." />
       </section>
 
       <section className="rounded-2xl border border-fd-border bg-fd-secondary/30 p-8">
-        <h2 className="text-2xl font-semibold">Установка одной командой</h2>
-        <p className="mt-2 text-fd-muted-foreground">
-          Без Node на машине, без sudo, без конфликтов с системой.
-        </p>
+        <h2 className="text-2xl font-semibold">Запуск</h2>
+        <p className="mt-2 text-fd-muted-foreground">Нужен Node.js 22.13 или новее.</p>
         <pre className="mt-4 overflow-x-auto rounded-md border border-fd-border bg-fd-card p-4 text-sm">
-          <code>curl -fsSL https://raw.githubusercontent.com/TheSashaDev/girl-agent/master/scripts/install.sh | sh</code>
+          <code>{`npm install -g https://github.com/AnnenkovLabs/girl-agent/releases/latest/download/girl-agent.tgz\ngirl-agent`}</code>
         </pre>
         <p className="mt-4 text-sm text-fd-muted-foreground">
-          После установки запусти <code className="rounded bg-fd-secondary px-1 py-0.5">girl-agent</code> — откроется WebUI на{" "}
+          Интерфейс откроется на{" "}
           <code className="rounded bg-fd-secondary px-1 py-0.5">http://localhost:3000</code>.
         </p>
       </section>

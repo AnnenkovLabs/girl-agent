@@ -2,6 +2,8 @@ import { createMDX } from "fumadocs-mdx/next";
 
 const withMDX = createMDX();
 
+// Переезды старых страниц: lib/moved.mjs.
+
 /** @type {import('next').NextConfig} */
 const config = {
   reactStrictMode: true,

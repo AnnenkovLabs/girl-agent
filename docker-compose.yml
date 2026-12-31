@@ -1,7 +1,17 @@
+# Сборка из исходников: docker compose up -d --build
+# Открой http://localhost:3000, пароль смотри в docker compose logs girl-agent
 services:
   girl-agent:
     build: .
     container_name: girl-agent
     restart: unless-stopped
+    environment:
+      # берётся из окружения или .env; если не задан, сгенерируется и напечатается в логе
+      GIRL_AGENT_PASSWORD:
+    ports:
+      - "127.0.0.1:3000:3000"
     volumes:
-      - ./data:/app/data
+      - girl-agent-data:/data
+
+volumes:
+  girl-agent-data:

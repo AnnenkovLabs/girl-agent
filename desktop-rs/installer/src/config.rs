@@ -9,32 +9,12 @@ pub enum NameMode {
     Tournament,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UserbotAuthSource {
-    /// Use the project's tgproxy.girl-agent.com proxy — no api id/hash needed.
-    Owner,
-    /// Provide own api_id/api_hash from my.telegram.org.
-    Own,
-}
-
 #[derive(Debug, Clone)]
 pub struct WizardData {
     // Telegram
-    pub mode: String, // "bot" or "userbot"
+    /// "bot" or "web". "web" = без telegram: бот или аккаунт подключаются в WebUI.
+    pub mode: String,
     pub tg_token: String,
-    pub userbot_source: UserbotAuthSource,
-    pub tg_api_id: String,
-    pub tg_api_hash: String,
-    pub tg_phone: String,
-    pub tg_code: String,
-    pub tg_2fa: String,
-    /// loginToken returned by /send-code (used by /verify-code)
-    pub tg_login_token: String,
-    /// session string + apiId/apiHash returned by /verify-code
-    pub tg_session_string: String,
-    pub tg_resolved_api_id: String,
-    pub tg_resolved_api_hash: String,
-    pub tg_needs_2fa: bool,
 
     // LLM
     pub llm_preset: String,
@@ -46,7 +26,7 @@ pub struct WizardData {
     pub nationality: String, // "RU" or "UA"
     pub name_mode: NameMode,
     pub name: String,
-    pub age: u8, // 14..=99, default 18
+    pub age: u8, // 18..=60, default 18
     pub tz: String,
     pub stage: String,
     pub communication: String,
@@ -80,17 +60,6 @@ impl Default for WizardData {
         Self {
             mode: "bot".into(),
             tg_token: String::new(),
-            userbot_source: UserbotAuthSource::Owner,
-            tg_api_id: String::new(),
-            tg_api_hash: String::new(),
-            tg_phone: String::new(),
-            tg_code: String::new(),
-            tg_2fa: String::new(),
-            tg_login_token: String::new(),
-            tg_session_string: String::new(),
-            tg_resolved_api_id: String::new(),
-            tg_resolved_api_hash: String::new(),
-            tg_needs_2fa: false,
 
             llm_preset: "claudehub".into(),
             llm_model: String::new(),
@@ -152,26 +121,6 @@ impl WizardData {
         find_llm_preset(&self.llm_preset).map(|p| p.api_key_required).unwrap_or(true)
     }
 
-    pub fn is_telegram_valid(&self) -> bool {
-        match self.mode.as_str() {
-            "bot" => !self.tg_token.trim().is_empty(),
-            "userbot" => {
-                if self.tg_session_string.is_empty() {
-                    return false;
-                }
-                match self.userbot_source {
-                    UserbotAuthSource::Owner => !self.tg_phone.trim().is_empty(),
-                    UserbotAuthSource::Own => {
-                        !self.tg_api_id.trim().is_empty()
-                            && !self.tg_api_hash.trim().is_empty()
-                            && !self.tg_phone.trim().is_empty()
-                    }
-                }
-            }
-            _ => false,
-        }
-    }
-
     pub fn is_llm_valid(&self) -> bool {
         let p = match find_llm_preset(&self.llm_preset) {
             Some(p) => p,
@@ -180,10 +129,6 @@ impl WizardData {
         if p.api_key_required && self.llm_api_key.trim().is_empty() {
             return false;
         }
-        true
-    }
-
-    pub fn is_persona_valid(&self) -> bool {
-        !self.name.trim().is_empty() && (14..=99).contains(&self.age) && !self.tz.is_empty()
+        !self.llm_model.trim().is_empty() || !p.default_model.is_empty()
     }
 }

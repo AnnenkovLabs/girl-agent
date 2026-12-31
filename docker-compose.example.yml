@@ -1,38 +1,28 @@
-# Example docker-compose.yml for headless deployment.
-# Copy to docker-compose.yml and edit, or run directly:
-#   docker compose -f docker-compose.example.yml up -d
-#
-# For first-time setup (WebUI):
-#   docker compose up -d
-#   open http://localhost:3000
-# Then once a profile exists, switch to detached mode:
-#   docker compose up -d
-version: "3.9"
-
+# Соберётся из репозитория: docker compose -f docker-compose.example.yml up -d
+# Открой http://localhost:3000, пароль смотри в docker compose -f docker-compose.example.yml logs girl-agent
 services:
   girl-agent:
-    image: ghcr.io/thesashadev/girl-agent:latest
+    image: girl-agent
+    build: https://github.com/AnnenkovLabs/girl-agent.git
     container_name: girl-agent
     restart: unless-stopped
-    # WebUI by default. For pure logs with mounted bot.json, uncomment:
-    # command: ["server", "--config", "/config/bot.json", "--headless"]
     environment:
-      GIRL_AGENT_DATA: /data
-      GIRL_AGENT_HOST: 0.0.0.0
-      # alternatively, drive everything from env vars (no /config/bot.json needed):
+      # берётся из окружения или .env; если не задан, сгенерируется и напечатается в логе
+      GIRL_AGENT_PASSWORD:
+      # Всё из переменных, без настройки в браузере:
       # GIRL_AGENT_MODE: bot
       # GIRL_AGENT_TOKEN: ${TG_BOT_TOKEN}
       # GIRL_AGENT_API_PRESET: claudehub
       # GIRL_AGENT_API_KEY: ${LLM_API_KEY}
       # GIRL_AGENT_NAME: Аня
       # GIRL_AGENT_AGE: "22"
+    # С готовыми переменными, без WebUI:
+    # command: ["server"]
     ports:
-      - "3000:3000"
+      # чтобы открыть наружу, убери "127.0.0.1:" и задай свой пароль
+      - "127.0.0.1:3000:3000"
     volumes:
       - girl-agent-data:/data
-      # - ./bot.json:/config/bot.json:ro
-    # to peek at logs:
-    #   docker compose logs -f girl-agent
 
 volumes:
   girl-agent-data:

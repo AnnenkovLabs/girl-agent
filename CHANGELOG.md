@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.0.0
+
+January 1, 2027
+
+girl-agent was crooked and raw, so we wrote it again from scratch. She connects without a fight, stays in context even on a small local model, and always shows why she is silent.
+
+### New
+
+- **She lives in your browser now.** Pick one of six characters or describe your own, choose a model and start talking. You see her window, what she is doing, her day, her diary and why she is silent. Telegram became optional. ([#30](https://github.com/AnnenkovLabs/girl-agent/issues/30), [#104](https://github.com/AnnenkovLabs/girl-agent/issues/104))
+- **Telegram connects with a QR code.** For a real account you had to wait for a login code that often never came. Now you scan a QR code from her phone, and the old phone login stays as a second way. ([#2](https://github.com/AnnenkovLabs/girl-agent/issues/2), [#26](https://github.com/AnnenkovLabs/girl-agent/issues/26))
+- **The connection check shows her real reply.** It used to say "LLM: Ok" as soon as the server answered, even if she could not hold a conversation. Now you see what she wrote and how many seconds it took, and the app shows every step from the model to your message. ([#12](https://github.com/AnnenkovLabs/girl-agent/issues/12), [#28](https://github.com/AnnenkovLabs/girl-agent/issues/28), [#32](https://github.com/AnnenkovLabs/girl-agent/issues/32), [#38](https://github.com/AnnenkovLabs/girl-agent/issues/38))
+- **Small local models get their own mode.** Ollama gives a model 4096 tokens by default and silently drops the start of the chat, so she answered out of context. We ask for 8192, turn off reasoning, and send models up to 14B a short prompt. LM Studio is reloaded with a larger window when it can be. ([#29](https://github.com/AnnenkovLabs/girl-agent/issues/29), [#33](https://github.com/AnnenkovLabs/girl-agent/issues/33), [#105](https://github.com/AnnenkovLabs/girl-agent/issues/105))
+- **Her day is real.** Classes, work, sleep, commute and small events are planned once a day, and she remembers them in chat. Online status, reply speed and what she tells you come from the same schedule. ([#57](https://github.com/AnnenkovLabs/girl-agent/issues/57), [#78](https://github.com/AnnenkovLabs/girl-agent/issues/78), [#80](https://github.com/AnnenkovLabs/girl-agent/issues/80), [#81](https://github.com/AnnenkovLabs/girl-agent/issues/81), [#97](https://github.com/AnnenkovLabs/girl-agent/issues/97))
+- **She keeps memories you can read.** Facts about you, your shared story and her diary are on the Memory tab. You can add, edit or delete any of them.
+- **Photos and reactions work.** She sees pictures if the model can, notices your reactions and puts her own. ([#64](https://github.com/AnnenkovLabs/girl-agent/issues/64), [#76](https://github.com/AnnenkovLabs/girl-agent/issues/76))
+
+### Fixed
+
+- **Nothing technical leaks into the chat.** Log comments and tags could end up inside her messages. Now only text the model marks as a message is ever sent. ([#46](https://github.com/AnnenkovLabs/girl-agent/issues/46), [#106](https://github.com/AnnenkovLabs/girl-agent/issues/106), [#111](https://github.com/AnnenkovLabs/girl-agent/issues/111))
+- **Bugs no longer eat messages.** If the model or Telegram drops, your message waits, the reason is shown in plain words, and her reply is sent when the connection returns. ([#12](https://github.com/AnnenkovLabs/girl-agent/issues/12), [#38](https://github.com/AnnenkovLabs/girl-agent/issues/38))
+- **One request per reply instead of up to six.** The old version asked the model separately about mood, intent, stage and memory. That was slow on a home PC and expensive in the cloud. ([#29](https://github.com/AnnenkovLabs/girl-agent/issues/29), [#93](https://github.com/AnnenkovLabs/girl-agent/issues/93))
+- **Updating does not lose profiles.** Old profiles, chat history, memory and relationship are picked up on first start, and the old files stay untouched. Imported girls start switched off, so nobody gets a surprise message. ([#72](https://github.com/AnnenkovLabs/girl-agent/issues/72))
+- **The interface works on a phone.** ([#99](https://github.com/AnnenkovLabs/girl-agent/issues/99))
+- **Telegram is reached through your VPN.** If the direct connection fails, the app tries both transports and then looks for the local proxy of a running VPN client.
+- **Strangers cannot take her over.** The first person to write used to become her partner. A real account now asks for a pairing code, and your chat never gets into other conversations. ([#21](https://github.com/AnnenkovLabs/girl-agent/issues/21))
+
+### Changed
+
+- **Node.js 22.13 or newer is required.** The installer brings its own, so only manual installs need an update.
+- **She is always 18 or older.** Profiles with a younger age get 18 and a new persona, and the old text is kept in `persona.old.md`.
+- **Addons, the assistant page and MCP presets are gone.** They broke more than they gave, and characters are now shared as a single card file.
+
+[All changes since 0.4.12](https://github.com/AnnenkovLabs/girl-agent/compare/v0.4.12...v1.0.0)
+
+Read this in: [Русский](https://github.com/AnnenkovLabs/girl-agent/blob/master/docs/changelogs/1.0.0/ru.md)
+
 ## 0.4.12
 
 Дата: 2026-07-18

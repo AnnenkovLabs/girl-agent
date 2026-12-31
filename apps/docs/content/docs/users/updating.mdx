@@ -1,171 +1,60 @@
 ---
-title: Обновление
-description: Как обновлять girl-agent и как работают миграции данных.
+title: Обновление и копии
+description: Как обновиться, переезд с 0.x и где лежат данные.
 ---
 
-import { Callout } from "fumadocs-ui/components/callout";
+Перед обновлением останови программу и [скопируй папку с данными](#резервная-копия).
 
-## Проверить версию
-
-```bash
-girl-agent --version
-# или
-npx girl-agent --version
-```
-
-В WebUI — внизу в футере или в **Settings → About**.
-
-## Обновить
-
-### npm-установка (глобальная)
-```bash
-npm install -g girl-agent@latest
-```
-
-### Через `npx`
-```bash
-# Не нужно ничего — npx всегда тянет свежее
-npx girl-agent
-```
-
-Если хочешь зафиксировать версию:
-```bash
-npx girl-agent@0.4.1
-```
-
-### Через install-скрипт
-```bash
-curl -fsSL https://raw.githubusercontent.com/TheSashaDev/girl-agent/main/scripts/install.sh | sh
-```
-
-Скрипт обновит до latest и подстроит платформенные особенности.
-
-### Docker
-```bash
-docker pull ghcr.io/thesashadev/girl-agent:latest
-docker stop girl-agent && docker rm girl-agent
-docker run -d --name girl-agent \
-  -p 3000:3000 \
-  -v girl-agent-data:/data \
-  -e GIRL_AGENT_DATA=/data \
-  ghcr.io/thesashadev/girl-agent:latest
-```
-
-### Из исходников
-```bash
-cd /path/to/girl-agent
-git pull
-npm install
-npm run build
-```
-
-## Миграции данных
-
-При первом запуске **новой версии** движок проверяет, нужны ли миграции данных:
+## Обновиться
 
 ```bash
-girl-agent update --verbose
+# через npm
+npm install -g https://github.com/AnnenkovLabs/girl-agent/releases/latest/download/girl-agent.tgz
+
+# docker compose
+docker compose build --pull --no-cache && docker compose up -d
+
+# docker compose из исходников
+git pull && docker compose up -d --build
+
+# ставил скриптом: запусти его ещё раз
 ```
 
-Этот скрипт пройдёт по всем профилям и применит все pending-миграции (например, поправит
-структуру `relationship.md`, перегенерирует `communication.md`, добавит новые поля в
-`config.json`).
+Если запускал через `docker run`: `docker pull`, затем `docker rm -f girl-agent` и тот же `docker run` заново. Данные в томе остаются.
 
-Сами миграции лежат в `src/migrations/` — список применённых — в
-`data/<slug>/.migrations.json`.
+## С версии 0.x
 
-<Callout type="info">
-  Перед мажорным обновлением (например, 0.x → 1.x) **сделай бэкап `data/`**. Миграции
-  идемпотентны и обратимы только теоретически — лучше иметь дамп.
-</Callout>
+- Нужен Node.js 22.13 или новее.
+- Профили переносятся сами при первом запуске. Старые файлы не трогаются. Перенесённые девушки сначала выключены: открой каждую и нажми «Включить».
+- Убраны: аддоны, страница ИИ-ассистента, вход через сервер автора, GirlAI, MCP и WebSocket API.
+- Возраст персонажа только от 18 лет.
 
-## Что меняется между версиями
+## Где лежат данные
 
-### MINOR (0.x.y)
-- Багфиксы, новые модули поведения
-- Иногда новые поля в `config.json` (значения по умолчанию)
-- **Безопасно** обновляться, миграции применятся автоматически
+| Где запущено | Папка |
+| --- | --- |
+| Windows | `%APPDATA%\girl-agent\data` |
+| macOS | `~/Library/Application Support/girl-agent/data` |
+| Linux | `~/.local/share/girl-agent/data` |
+| Docker | `/data` (том `girl-agent-data`) |
+| из исходников | `./data` |
 
-### PATCH (0.4.x)
-- Только багфиксы и мелочи
-- **Всегда** безопасно
+`GIRL_AGENT_DATA` задаёт свою папку.
 
-### MAJOR (0.x → 1.x)
-- Возможны breaking changes в API, конфиге, структуре данных
-- **Обязательно** делать бэкап
-- Читай release notes
+Внутри у каждого профиля: `config.json` (настройки, ключи, сессия Telegram), три файла характера, `girl.db` (переписка, память, дневник, планы) и `media/`. Удалённый профиль не стирается, а уезжает в `.trash/`.
 
-## Откат
+## Резервная копия
 
-Если новая версия сломалась:
+Это просто копия папки с данными. Сначала останови программу, иначе свежие сообщения могут не попасть в копию.
 
-### npm
-```bash
-npm install -g girl-agent@0.3.5    # фиксированная предыдущая
-```
-
-### Docker
-```bash
-docker pull ghcr.io/thesashadev/girl-agent:0.3.5
-```
-
-### Из исходников
-```bash
-git checkout v0.3.5
-npm install
-npm run build
-```
-
-<Callout type="warn">
-  Если у тебя уже **применились миграции новой версии**, откат на старую может привести
-  к ошибкам чтения config. Восстанови `data/` из бэкапа перед откатом.
-</Callout>
-
-## Автоматическое обновление
-
-### systemd (Linux)
-```bash
-# /etc/systemd/system/girl-agent-update.timer
-[Unit]
-Description=Auto-update girl-agent
-
-[Timer]
-OnCalendar=*-*-* 04:00:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
+Из Docker:
 
 ```bash
-# /etc/systemd/system/girl-agent-update.service
-[Unit]
-Description=Update girl-agent
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/npm install -g girl-agent@latest
-ExecStartPost=/usr/bin/systemctl restart girl-agent.service
+docker stop girl-agent
+docker run --rm -v girl-agent-data:/data -v "$PWD":/backup alpine tar czf /backup/girl-agent-backup.tgz -C /data .
+docker start girl-agent
 ```
 
-### Docker (watchtower)
-```bash
-docker run -d --name watchtower \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  containrrr/watchtower girl-agent
-```
+Docker Compose добавляет к имени тома название папки, точное имя покажет `docker volume ls`.
 
-## Уведомления о новых версиях
-
-При запуске движок проверяет последний релиз на GitHub и пишет в лог если есть новая
-версия. Можно отключить:
-
-```bash
-GIRL_AGENT_NO_UPDATE_CHECK=1 girl-agent
-```
-
-## Что дальше
-
-- [Backup & Restore](/docs/users/backup-restore)
-- [Changelog (на GitHub)](https://github.com/TheSashaDev/girl-agent/releases)
-- [Troubleshooting](/docs/users/troubleshooting)
+В копии лежат ключи и сессия Telegram, не выкладывай её никуда.

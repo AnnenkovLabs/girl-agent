@@ -10,10 +10,10 @@ workspace:
   a "minimize to tray / taskbar" popup, and an embedded HTTP + WebSocket
   server on `http://127.0.0.1:7777` that mirrors the dashboard in any browser
   on the local machine.
-- **`installer`** — `girl-agent-installer`. An iced wizard that runs through
-  pre-flight checks (Node 20+), Telegram credentials, LLM provider and the
-  persona basics, then `npm install -g @thesashadev/girl-agent` and writes
-  the profile config straight into the data dir.
+- **`installer`** — `girl-agent-installer`. An iced wizard that asks for an
+  optional Telegram bot token, the LLM provider and the persona basics, unpacks
+  the bundled runtime and writes the profile config into the data dir. A regular
+  Telegram account is connected later in the Web UI.
 
 ```powershell
 cd desktop-rs
@@ -21,9 +21,19 @@ cargo run -p girl-agent-installer
 cargo run -p girl-agent-desktop
 ```
 
-The desktop app talks to the Node CLI through the new `--json-events` flag
-(see `src/headless.ts`): NDJSON on stdout, `:command` lines on stdin. No
-WebView, no Electron. Web UI assets and TTF fonts are embedded into the
+The desktop app talks to the Node CLI through the `--json-events` flag
+(see `src/headless.ts`): NDJSON on stdout, `:command` lines on stdin. The same
+process serves the full Web UI on port 3000. No WebView, no Electron.
+
+## Bundled runtime
+
+`--features embed-runtime` embeds two files from `installer/runtime/`:
+
+- `node.exe.xz`: Node.js 22.13 or newer (24 LTS recommended);
+- `runtime.tar.xz`: `package.json`, `dist/` (after `npm run build`) and
+  `node_modules/` (`npm ci --omit=dev --ignore-scripts`) at the archive root.
+
+The dashboard assets and TTF fonts are embedded into the
 binary at compile time and served from `127.0.0.1:7777` behind a one-time
 token printed at startup.
 
@@ -55,10 +65,9 @@ desktop-rs/
 └── installer/                   # girl-agent-installer
     └── src/
         ├── main.rs              # iced wizard wiring
-        ├── ui.rs                # all wizard pages
         ├── data.rs              # preset / stage / mode lists
-        ├── preflight.rs         # node + npm presence
-        ├── install.rs           # npm install -g + write config.json
+        ├── ui.rs                # all wizard pages (view code)
+        ├── install.rs           # unpack runtime + write config.json
         └── config.rs            # wizard form state
 ```
 

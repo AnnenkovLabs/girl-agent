@@ -1,24 +1,8 @@
 {
-  "name": "@thesashadev/girl-agent-webui",
+  "name": "girl-agent-webui",
   "private": true,
-  "version": "0.4.0",
   "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "zustand": "^4.5.5"
-  },
-  "devDependencies": {
-    "@types/react": "^18.3.18",
-    "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^4.3.4",
-    "esbuild": "^0.21.5",
-    "typescript": "^5.7.2",
-    "vite": "^5.4.11"
-  }
+  "scripts": { "dev": "vite", "build": "tsc --noEmit && vite build" },
+  "dependencies": { "qrcode-generator": "^2.0.4", "react": "^19.0.0", "react-dom": "^19.0.0" },
+  "devDependencies": { "@types/react": "^19.0.0", "@types/react-dom": "^19.0.0", "@vitejs/plugin-react": "^5.0.0", "typescript": "^5.9.3", "vite": "^7.0.0" }
 }

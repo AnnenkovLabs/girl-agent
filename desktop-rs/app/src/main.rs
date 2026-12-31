@@ -75,9 +75,9 @@ fn main() -> iced::Result {
         });
     }
 
-    // Дополнительно: поднимаем полный Node-WebUI (порт 3000).
-    // Дочерний процесс живёт всю жизнь десктопного приложения.
-    let _webui_node_handle = if settings.webui_node_enabled {
+    // Полный WebUI (порт 3000) отдаёт тот же процесс, что ведёт бота: два процесса на
+    // один профиль отвечали бы дважды. Отдельный сервер нужен, только пока профилей нет.
+    if settings.webui_node_enabled && profiles.is_empty() {
         let spec = WebUiNodeSpec {
             launcher: launcher.clone(),
             port: settings.webui_node_port,
@@ -85,22 +85,24 @@ fn main() -> iced::Result {
             cwd: None,
             data_root: Some(data_root.clone()),
         };
+        // spawn внутри runtime: tokio::process вне него паникует
+        let _guard = runtime.enter();
         match WebUiNodeProcess::spawn(spec) {
-            Ok(h) => Some(h),
+            Ok(h) => bot.hold_web_ui(h),
             Err(err) => {
                 tracing::error!(?err, "WebUI (Node) failed to start; открывайте вручную: npx girl-agent");
-                None
             }
         }
-    } else {
-        None
-    };
+    }
 
     // The system tray is best-effort. Even if it fails (e.g. on a headless
     // Linux runner), the app still works.
     let _tray = tray::imp::build()
         .map_err(|e| tracing::warn!(error = %e, "tray icon unavailable"))
         .ok();
+
+    let web_port = settings.webui_node_enabled.then_some(settings.webui_node_port);
+    let bot = bot.with_web_port(web_port);
 
     let ctx = AppContext {
         state: state.clone(),
@@ -149,7 +151,7 @@ fn decide_launcher() -> BotLauncher {
     let runtime_dir = girl_agent_shared::paths::runtime_dir();
     let node_name = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
     let portable_node = runtime_dir.join(node_name);
-    let portable_cli = runtime_dir.join("cli.js");
+    let portable_cli = runtime_dir.join("dist").join("cli.js");
     if portable_node.exists() && portable_cli.exists() {
         return BotLauncher::Portable {
             node_path: portable_node,

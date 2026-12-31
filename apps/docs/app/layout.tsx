@@ -8,11 +8,11 @@ const inter = Inter({ subsets: ["latin", "cyrillic"] });
 
 export const metadata: Metadata = {
   title: {
-    template: "%s — girl-agent docs",
-    default: "girl-agent — документация",
+    template: "%s | girl-agent docs",
+    default: "girl-agent: документация",
   },
   description:
-    "girl-agent — ИИ-девушка в Telegram. Документация для пользователей и разработчиков: установка, настройка, WebUI, аддоны, архитектура.",
+    "ИИ-девушка, у которой есть своя жизнь. Как запустить, подключить Telegram, настроить характер и что делать, если что-то сломалось.",
   metadataBase: new URL("https://docs.girl-agent.com"),
   openGraph: {
     type: "website",

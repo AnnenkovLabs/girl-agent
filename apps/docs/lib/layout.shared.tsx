@@ -21,17 +21,17 @@ export function baseOptions(): BaseLayoutProps {
       },
       {
         text: "Telegram",
-        url: "https://t.me/GirlAgentAI",
+        url: "https://t.me/GirlAgentNews",
         icon: <Send className="h-4 w-4" />,
         active: "none",
       },
       {
         text: "GitHub",
-        url: "https://github.com/TheSashaDev/girl-agent",
+        url: "https://github.com/AnnenkovLabs/girl-agent",
         icon: <Github className="h-4 w-4" />,
         active: "none",
       },
     ],
-    githubUrl: "https://github.com/TheSashaDev/girl-agent",
+    githubUrl: "https://github.com/AnnenkovLabs/girl-agent",
   };
 }

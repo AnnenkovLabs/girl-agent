@@ -3,15 +3,12 @@
 //! The flow mirrors `src/wizard/index.tsx` from the TS CLI wizard, ported to a
 //! native iced GUI:
 //!
-//! Welcome → TgMode → (TgBotToken | TgUserbotPhone → TgUserbotCode →
-//! TgUserbot2FA?) → LlmPicker → LlmConfig → Persona → Style → Notes →
+//! Welcome → TgMode → TgBotToken? → LlmPicker → LlmConfig → Persona → Style → Notes →
 //! Summary → Installing → Done
-
-use std::sync::Arc;
 
 use girl_agent_shared::fonts::{instrument_italic, onest_bold, onest_medium, JETBRAINS, ONEST};
 use girl_agent_shared::theme::{
-    ACCENT, ACCENT2, ACCENT3, BONE, BONE2, INK, LINE, MUTED, RADIUS_MD,
+    ACCENT, ACCENT2, BONE, BONE2, INK, LINE, MUTED, RADIUS_MD,
 };
 use iced::widget::{
     button, column, container, pick_list, progress_bar, row, scrollable, slider, text,
@@ -19,7 +16,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
-use crate::config::{NameMode, UserbotAuthSource, WizardData};
+use crate::config::{NameMode, WizardData};
 use crate::data::{
     find_llm_preset, search_tz, COMMUNICATION_PRESETS, LLM_PRESETS, NATIONALITIES,
     PRIVACY_OPTIONS, SLEEP_PRESETS, STAGE_PRESETS, TIMEZONES,
@@ -29,11 +26,6 @@ use crate::install::{InstallProgress, InstallStage};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PasteTarget {
     TgToken,
-    TgApiId,
-    TgApiHash,
-    TgPhone,
-    TgCode,
-    Tg2Fa,
     LlmModel,
     LlmKey,
     LlmBaseUrl,
@@ -47,11 +39,6 @@ pub enum Step {
     Welcome,
     TgMode,
     TgBotToken,
-    TgUserbotSource,
-    TgUserbotApi,
-    TgUserbotPhone,
-    TgUserbotCode,
-    TgUserbot2Fa,
     LlmPicker,
     LlmConfig,
     Persona,
@@ -70,19 +57,7 @@ pub enum Msg {
 
     // Telegram
     ModeChanged(String),
-    UserbotSourceChanged(UserbotAuthSource),
     TgTokenChanged(String),
-    TgApiIdChanged(String),
-    TgApiHashChanged(String),
-    TgPhoneChanged(String),
-    TgCodeChanged(String),
-    Tg2FaChanged(String),
-    TgSendCode,
-    TgSendCodeFinished(Result<String, String>),
-    TgVerifyCode,
-    TgVerifyCodeFinished(Result<TgVerifyOutcome, String>),
-    TgVerifyPassword,
-    TgVerifyPasswordFinished(Result<TgAuthSuccess, String>),
 
     // LLM
     LlmPresetChanged(String),
@@ -132,30 +107,10 @@ pub enum Msg {
 }
 
 #[derive(Debug, Clone)]
-pub struct TgVerifyOutcome {
-    pub success: Option<TgAuthSuccess>,
-    pub needs_2fa_login_token: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TgAuthSuccess {
-    pub session_string: String,
-    pub api_id: i64,
-    pub api_hash: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct InstallOutcome {
     pub log: String,
     pub config_path: String,
     pub runtime_dir: String,
-}
-
-#[derive(Debug, Default, Clone)]
-pub struct AsyncStatus {
-    pub busy: bool,
-    pub error: Option<String>,
-    pub note: Option<String>,
 }
 
 pub struct Model {
@@ -166,7 +121,6 @@ pub struct Model {
     pub install_error: Option<String>,
     pub install_progress: InstallProgress,
     pub installing: bool,
-    pub tg_status: AsyncStatus,
 }
 
 impl Default for Model {
@@ -183,7 +137,6 @@ impl Default for Model {
                 note: String::new(),
             },
             installing: false,
-            tg_status: AsyncStatus::default(),
         }
     }
 }
@@ -202,8 +155,7 @@ fn current_main_index(s: Step) -> usize {
     use Step::*;
     match s {
         Welcome => 0,
-        TgMode | TgBotToken | TgUserbotSource | TgUserbotApi | TgUserbotPhone | TgUserbotCode
-        | TgUserbot2Fa => 0,
+        TgMode | TgBotToken => 0,
         LlmPicker | LlmConfig => 1,
         Persona | NameTournament => 2,
         Style => 3,
@@ -219,11 +171,6 @@ pub fn view(m: &Model) -> Element<'_, Msg> {
         Step::Welcome => welcome(),
         Step::TgMode => tg_mode_view(&m.data),
         Step::TgBotToken => tg_bot_token_view(&m.data),
-        Step::TgUserbotSource => tg_userbot_source_view(&m.data),
-        Step::TgUserbotApi => tg_userbot_api_view(&m.data),
-        Step::TgUserbotPhone => tg_userbot_phone_view(&m.data, &m.tg_status),
-        Step::TgUserbotCode => tg_userbot_code_view(&m.data, &m.tg_status),
-        Step::TgUserbot2Fa => tg_userbot_2fa_view(&m.data, &m.tg_status),
         Step::LlmPicker => llm_picker_view(&m.data),
         Step::LlmConfig => llm_config_view(&m.data),
         Step::Persona => persona_view(m),
@@ -314,7 +261,7 @@ fn welcome() -> Element<'static, Msg> {
 fn tg_mode_view(d: &WizardData) -> Element<'_, Msg> {
     column![
         h2("куда подключиться"),
-        sub("girl-agent умеет работать как обычный bot (через @BotFather) или как user-account (твой обычный telegram, общается как ты)."),
+        sub("бот нужен, чтобы писать ей прямо в telegram. можно начать без него: болтать в приложении, а бота или свой аккаунт подключить потом."),
         Space::with_height(16),
         choice_card(
             "bot",
@@ -325,11 +272,11 @@ fn tg_mode_view(d: &WizardData) -> Element<'_, Msg> {
         ),
         Space::with_height(8),
         choice_card(
-            "userbot",
-            "userbot · через твой аккаунт",
-            "общается как живая девушка с твоего telegram-аккаунта. требует логина по номеру.",
-            d.mode == "userbot",
-            Msg::ModeChanged("userbot".into()),
+            "web",
+            "пока без telegram",
+            "чат прямо в приложении. обычный telegram-аккаунт тоже подключается там.",
+            d.mode == "web",
+            Msg::ModeChanged("web".into()),
         ),
     ]
     .spacing(0)
@@ -354,137 +301,6 @@ fn tg_bot_token_view(d: &WizardData) -> Element<'_, Msg> {
         link_button("открыть @BotFather", "https://t.me/BotFather"),
     ]
     .spacing(0)
-    .into()
-}
-
-fn tg_userbot_source_view(d: &WizardData) -> Element<'_, Msg> {
-    column![
-        h2("как залогиниться"),
-        sub("два варианта. рекомендуем proxy — там ничего не надо запоминать."),
-        Space::with_height(14),
-        choice_card(
-            "owner",
-            "через proxy.girl-agent.com (рекомендуется)",
-            "введёшь только номер телефона и код. api_id и api_hash подтянутся автоматически.",
-            matches!(d.userbot_source, UserbotAuthSource::Owner),
-            Msg::UserbotSourceChanged(UserbotAuthSource::Owner),
-        ),
-        Space::with_height(8),
-        choice_card(
-            "own",
-            "свои api_id / api_hash",
-            "если есть свой apps.telegram.org — введёшь руками.",
-            matches!(d.userbot_source, UserbotAuthSource::Own),
-            Msg::UserbotSourceChanged(UserbotAuthSource::Own),
-        ),
-    ]
-    .into()
-}
-
-fn tg_userbot_api_view(d: &WizardData) -> Element<'_, Msg> {
-    column![
-        h2("свои api_id / api_hash"),
-        sub("регистрация на my.telegram.org → API development tools."),
-        Space::with_height(14),
-        labelled_input_with_paste(
-            "api_id",
-            text_input("12345678", &d.tg_api_id)
-                .on_input(Msg::TgApiIdChanged)
-                .padding(12)
-                .font(JETBRAINS),
-            PasteTarget::TgApiId,
-        ),
-        Space::with_height(8),
-        labelled_input_with_paste(
-            "api_hash",
-            text_input("abcdef0123456789...", &d.tg_api_hash)
-                .on_input(Msg::TgApiHashChanged)
-                .padding(12)
-                .font(JETBRAINS),
-            PasteTarget::TgApiHash,
-        ),
-        Space::with_height(8),
-        link_button("открыть my.telegram.org", "https://my.telegram.org/apps"),
-    ]
-    .into()
-}
-
-fn tg_userbot_phone_view<'a>(d: &'a WizardData, status: &'a AsyncStatus) -> Element<'a, Msg> {
-    let send_btn: Element<'_, Msg> = if status.busy {
-        ghost_label("отправляем код…")
-    } else {
-        primary_button("отправить код", Msg::TgSendCode).into()
-    };
-    column![
-        h2("номер телефона"),
-        sub("в международном формате: +79991234567. telegram пришлёт код в приложение."),
-        Space::with_height(14),
-        labelled_input_with_paste(
-            "phone",
-            text_input("+79991234567", &d.tg_phone)
-                .on_input(Msg::TgPhoneChanged)
-                .padding(12)
-                .font(JETBRAINS),
-            PasteTarget::TgPhone,
-        ),
-        Space::with_height(12),
-        send_btn,
-        Space::with_height(8),
-        async_status(status),
-    ]
-    .into()
-}
-
-fn tg_userbot_code_view<'a>(d: &'a WizardData, status: &'a AsyncStatus) -> Element<'a, Msg> {
-    let verify_btn: Element<'_, Msg> = if status.busy {
-        ghost_label("проверяем…")
-    } else {
-        primary_button("подтвердить", Msg::TgVerifyCode).into()
-    };
-    column![
-        h2("код из telegram"),
-        sub("приложение telegram прислало код. введи его сюда."),
-        Space::with_height(14),
-        labelled_input_with_paste(
-            "код",
-            text_input("12345", &d.tg_code)
-                .on_input(Msg::TgCodeChanged)
-                .padding(12)
-                .font(JETBRAINS),
-            PasteTarget::TgCode,
-        ),
-        Space::with_height(12),
-        verify_btn,
-        Space::with_height(8),
-        async_status(status),
-    ]
-    .into()
-}
-
-fn tg_userbot_2fa_view<'a>(d: &'a WizardData, status: &'a AsyncStatus) -> Element<'a, Msg> {
-    let verify_btn: Element<'_, Msg> = if status.busy {
-        ghost_label("проверяем…")
-    } else {
-        primary_button("подтвердить", Msg::TgVerifyPassword).into()
-    };
-    column![
-        h2("пароль two-step"),
-        sub("на аккаунте включён cloud password. введи его."),
-        Space::with_height(14),
-        labelled_input_with_paste(
-            "пароль",
-            text_input("••••••••", &d.tg_2fa)
-                .on_input(Msg::Tg2FaChanged)
-                .padding(12)
-                .font(JETBRAINS)
-                .secure(true),
-            PasteTarget::Tg2Fa,
-        ),
-        Space::with_height(12),
-        verify_btn,
-        Space::with_height(8),
-        async_status(status),
-    ]
     .into()
 }
 
@@ -570,10 +386,13 @@ fn llm_config_view(d: &WizardData) -> Element<'_, Msg> {
                     .width(Length::Fill)
                     .padding(10),
             ));
-        } else if p.custom {
+        } else {
             col = col.push(labelled_input(
                 "модель",
-                text_input("например llama3.1", &d.llm_model)
+                text_input(
+                    if p.default_model.is_empty() { "название модели у провайдера" } else { p.default_model },
+                    &d.llm_model,
+                )
                     .on_input(Msg::LlmModelChanged)
                     .padding(12)
                     .font(JETBRAINS),
@@ -775,11 +594,11 @@ fn persona_view(m: &Model) -> Element<'_, Msg> {
                 text(format!("{}", d.age)).size(20).font(onest_bold()).color(ACCENT),
             ]
             .align_y(Alignment::Center),
-            slider(14u8..=99u8, d.age, Msg::AgeChanged).step(1u8),
+            slider(18u8..=60u8, d.age, Msg::AgeChanged).step(1u8),
             row![
-                text("14").size(11).color(MUTED).font(ONEST),
+                text("18").size(11).color(MUTED).font(ONEST),
                 Space::with_width(Length::Fill),
-                text("99").size(11).color(MUTED).font(ONEST),
+                text("60").size(11).color(MUTED).font(ONEST),
             ],
         ])
         .push(Space::with_height(10))
@@ -940,7 +759,7 @@ fn style_view(d: &WizardData) -> Element<'_, Msg> {
 fn notes_view(d: &WizardData) -> Element<'_, Msg> {
     column![
         h2("заметки про персонажа"),
-        sub("кратко: чем занимается, чем интересуется, как любит общаться. это попадёт в long-term.md и speech.md. можно пропустить."),
+        sub("кратко: чем занимается, чем интересуется, как любит общаться. она будет это учитывать. можно пропустить."),
         Space::with_height(14),
         labelled_input_with_paste(
             "заметки",
@@ -1041,7 +860,7 @@ fn summary_view(d: &WizardData) -> Element<'_, Msg> {
         .find(|c| c.id == d.communication)
         .map(|c| c.label)
         .unwrap_or("?");
-    let mode_label = if d.mode == "bot" { "bot · @BotFather" } else { "userbot · твой telegram" };
+    let mode_label = if d.mode == "bot" { "bot · @BotFather" } else { "без telegram, подключить потом" };
 
     column![
         h2("проверка"),
@@ -1243,11 +1062,6 @@ fn can_advance(m: &Model) -> bool {
         Welcome => true,
         TgMode => !d.mode.is_empty(),
         TgBotToken => !d.tg_token.trim().is_empty(),
-        TgUserbotSource => true,
-        TgUserbotApi => !d.tg_api_id.trim().is_empty() && !d.tg_api_hash.trim().is_empty(),
-        TgUserbotPhone => !d.tg_phone.trim().is_empty() && !d.tg_login_token.is_empty(),
-        TgUserbotCode => !d.tg_session_string.is_empty() || d.tg_needs_2fa,
-        TgUserbot2Fa => !d.tg_session_string.is_empty(),
         LlmPicker => !d.llm_preset.is_empty(),
         LlmConfig => d.is_llm_valid(),
         Persona => !d.name.trim().is_empty() && !d.tz.is_empty(),
@@ -1458,16 +1272,3 @@ fn ghost_button_style() -> button::Style {
         ..Default::default()
     }
 }
-
-fn async_status(status: &AsyncStatus) -> Element<'_, Msg> {
-    if let Some(err) = &status.error {
-        return text(err.clone()).size(12).color(ACCENT3).font(ONEST).into();
-    }
-    if let Some(note) = &status.note {
-        return text(note.clone()).size(12).color(ACCENT2).font(ONEST).into();
-    }
-    Space::with_height(0).into()
-}
-
-#[allow(dead_code)]
-type ArcStr = Arc<str>;

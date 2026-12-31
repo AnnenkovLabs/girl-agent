@@ -1,66 +1,65 @@
 ---
-title: Для разработчиков
-description: Обзор архитектуры, исходников и интеграционных точек girl-agent
+title: Как устроено
+description: Цикл хода, движок жизни и теги ответа на одной странице.
 ---
 
-Этот трек — про **код**. Если ты хочешь:
+Node.js 22.13+, TypeScript, ESM. Сервер собирается tsup в `dist/cli.js`, интерфейс (React и Vite) в `dist/webui/`.
 
-- понять, как girl-agent устроен внутри,
-- встроиться в него (свой LLM-провайдер, свой Telegram-адаптер, свой аддон),
-- использовать REST API или headless-протокол из своего приложения,
-- внести изменения в репозиторий,
+## Файлы
 
-— ты здесь.
+| Файл | Что делает |
+| --- | --- |
+| `src/girl.ts` | движок одной девушки: входящие, ход, фон |
+| `src/engine/life.ts` | её сутки и когда она берёт телефон |
+| `src/engine/heart.ts` | чувства, обиды, стадии |
+| `src/engine/mind.ts` | промпт и разбор ответа |
+| `src/db.ts` | вся память в `girl.db` (SQLite через `node:sqlite`) |
+| `src/llm.ts` | SDK Anthropic и OpenAI, список моделей |
+| `src/channel.ts` | общий интерфейс канала связи |
+| `src/telegram/bot.ts`, `account.ts` | бот (grammY) и обычный аккаунт (GramJS) |
+| `src/web/server.ts` | HTTP и SSE для интерфейса |
+| `src/main.ts`, `src/headless.ts` | флаги и режим сервера, NDJSON |
+| `src/legacy.ts` | перенос профилей 0.x |
 
-## С чего начать
+Векторных баз нет: поиск по памяти это FTS5 с грубым выделением основ слов.
 
-Если ты пришёл «прямо в код», достаточно посмотреть две страницы:
+## Цикл хода
 
-1. [Getting started](/docs/developers/getting-started) — клон, установка, dev-цикл.
-2. [Архитектура](/docs/developers/architecture) — карта проекта на одной странице.
+1. `receive` кладёт сообщение в базу как непрочитанное.
+2. `schedule` решает, когда она его заметит: с учётом темпа, дня, стадии и того, в чате ли она.
+3. `tick` раз в секунду запускает ход, когда время пришло.
+4. `turn` собирает неизменный `systemPrompt` (кэшируется провайдером) и `turnPrompt` (сейчас, чувства, память, дневник, переписка) и делает один запрос (маленьким моделям идёт короткий `compactAsk`). Если ты дописал, пока она думала, запрос прерывается и начинается заново.
+5. `act` отмечает прочитанное, применяет чувства, заметки и планы, ставит реакции и отправляет сообщения с паузами на набор.
 
-Дальше можно нырять в нужный модуль.
+Разговор с посторонним идёт без твоей памяти и ничего в неё не пишет.
 
-## Что внутри
+## Движок жизни
 
-**Архитектура и runtime**
-- [Архитектура](/docs/developers/architecture) — high-level карта.
-- [Runtime](/docs/developers/runtime) — главный цикл, события, команды.
-- [Behavior layer](/docs/developers/behavior-layer) — LLM-решения «отвечать / игнорить / реагировать».
-- [Presence и daily-life](/docs/developers/presence-daily-life) — присутствие, сон, расписание дня.
-- [Agenda engine](/docs/developers/agenda-engine) — отложенные/проактивные сообщения.
-- [Conflict engine](/docs/developers/conflict-engine) — конфликтная модель.
-- [Memory palace](/docs/developers/memory-palace) — иерархическая память.
-- [Storage](/docs/developers/storage) — файловый слой и формат данных.
+- `draftDay` строит сутки из сна и расписания без модели, детерминированно по имени профиля и дате.
+- Раз в сутки модель дописывает занятия и мелочи (`planPrompt`, `parsePlan`). Что не разобралось, закрывает черновик.
+- Каждое занятие имеет состояние телефона: `free`, `glance`, `off`, `sleep`. По нему `nextLook` выбирает, когда она посмотрит в чат.
+- Когда она спит, `dreamPrompt` пишет дневник, портрет и заметки.
 
-**Интеграции**
-- [LLM abstraction](/docs/developers/llm-abstraction) — `LLMClient`, `makeLLM`, ретраи, fallback'ы, vision.
-- [Telegram-адаптеры](/docs/developers/telegram-adapters) — `TgAdapter`, bot vs userbot.
-- [MCP-клиент](/docs/developers/mcp) — stdio-транспорт, presets.
+Стадию меняет код в `heart.ts`, а не модель. Модель присылает только сдвиги чувств и события.
 
-**Запуск и протоколы**
-- [CLI и режимы](/docs/developers/cli-modes) — WebUI / server / headless / utilities.
-- [Server mode](/docs/developers/server-mode) — non-TTY автоматизация, env vars, json-конфиг.
-- [Headless protocol](/docs/developers/headless-protocol) — NDJSON-события и команды.
-- [WebUI REST API](/docs/developers/webui-api) — все эндпойнты с примерами.
-- [WebSocket-протокол](/docs/developers/websocket-protocol) — `/ws/logs/:slug` и `/ws/status/:slug`.
+## Теги ответа
 
-**Расширения**
-- [Аддоны (`.gaa`)](/docs/developers/addons-dev) — манифест, упаковка, lifecycle.
-- [Миграции данных](/docs/developers/migrations) — Migration API.
+Отправляется только содержимое `<msg>`.
 
-**Контрибьют**
-- [Contributing](/docs/developers/contributing) — сборка, типы, тесты, конвенции.
-- [Релизы](/docs/developers/release) — версионирование и публикация.
+| Тег | Значение |
+| --- | --- |
+| `<mind>` | что она чувствует, для журнала |
+| `<msg>` | одно сообщение |
+| `<react to="N">` | реакция на сообщение |
+| `<silent/>` | прочитала и не ответила |
+| `<later min="40">` | вернётся позже |
+| `<mood>` | настроение |
+| `<feel …/>` | сдвиг интереса, доверия, симпатии, раздражения, неловкости |
+| `<note about="him, me или us">` | факт в память |
+| `<plan at="ГГГГ-ММ-ДД ЧЧ:ММ">` | написать самой в это время |
+| `<hurt level="1..3">`, `<forgive/>` | обида и прощение |
+| `<event>` | `date`, `couple` или `breakup` |
+| `<sticker>` | стикер из тех, что ты присылал |
+| `<block/>` | заблокировать постороннего |
 
-## Стек на одной строке
-
-TypeScript (ESM, Node ≥18.18), `tsup` сборка, `tsx` dev, Node built-in `http` для WebUI, `ws` для WebSocket, `grammy` для bot-режима, `telegram` (gramJS) для userbot, OpenAI + Anthropic SDK для LLM, `@modelcontextprotocol/sdk` для MCP, файловое хранилище в Markdown + JSON. Никаких баз данных, никаких сервисов в зависимостях.
-
-## Конвенции
-
-- **ESM-only**: все импорты с расширением `.js` (даже из `.ts`-файлов).
-- **Сообщения и комментарии в коде — на русском.** Имена идентификаторов — английские.
-- **`process.exit` только из CLI-точек**, runtime никогда не убивает процесс.
-- **Никаких глобальных кешей** между профилями — каждый профиль изолирован папкой и `Runtime`-инстансом.
-- **Markdown как структура хранения, а не как UI.** Файлы профиля читает и LLM, и человек.
+Если модель вообще не поставила тегов, весь текст считается сообщениями.

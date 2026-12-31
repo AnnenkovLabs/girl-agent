@@ -1,6 +1,6 @@
 //! girl-agent installer (iced wizard).
 //!
-//! Walks the user through Telegram credentials, LLM provider, persona
+//! Walks the user through the Telegram bot token, LLM provider, persona
 //! basics, then extracts a bundled portable Node + cli.js into
 //! `%APPDATA%\girl-agent\runtime\` and writes the profile config. No
 //! `npm` / `npx` is required on the target machine — everything lives
@@ -13,7 +13,6 @@
 mod config;
 mod data;
 mod install;
-mod tg_proxy;
 mod ui;
 
 use std::path::PathBuf;
@@ -24,10 +23,10 @@ use girl_agent_shared::fonts;
 use iced::{Subscription, Task};
 use rand::Rng;
 
-use crate::config::{NameMode, UserbotAuthSource, WizardData};
+use crate::config::{NameMode, WizardData};
 use crate::data::{find_llm_preset, pick_random_name, search_tz, default_tz_for_nationality, NAMES_RU, NAMES_UA};
 use crate::install::{InstallProgress, InstallStage};
-use crate::ui::{InstallOutcome, Msg, PasteTarget, Step, TgAuthSuccess, TgVerifyOutcome};
+use crate::ui::{InstallOutcome, Msg, PasteTarget, Step};
 
 fn main() -> iced::Result {
     install_panic_hook();
@@ -60,6 +59,7 @@ impl App {
         let seed: u64 = rand::thread_rng().gen();
         model.data.name = pick_random_name(&model.data.nationality, seed).to_string();
         model.data.refresh_slug();
+        model.data.apply_llm_preset_defaults();
         (Self { model, install_rx: None }, Task::none())
     }
 
@@ -117,154 +117,10 @@ impl App {
                 self.model.data.mode = v;
                 Task::none()
             }
-            Msg::UserbotSourceChanged(s) => {
-                self.model.data.userbot_source = s;
-                Task::none()
-            }
             Msg::TgTokenChanged(v) => {
                 self.model.data.tg_token = v;
                 Task::none()
             }
-            Msg::TgApiIdChanged(v) => {
-                self.model.data.tg_api_id = v;
-                Task::none()
-            }
-            Msg::TgApiHashChanged(v) => {
-                self.model.data.tg_api_hash = v;
-                Task::none()
-            }
-            Msg::TgPhoneChanged(v) => {
-                self.model.data.tg_phone = v;
-                Task::none()
-            }
-            Msg::TgCodeChanged(v) => {
-                self.model.data.tg_code = v;
-                Task::none()
-            }
-            Msg::Tg2FaChanged(v) => {
-                self.model.data.tg_2fa = v;
-                Task::none()
-            }
-
-            Msg::TgSendCode => {
-                let phone = self.model.data.tg_phone.clone();
-                self.model.tg_status = ui::AsyncStatus { busy: true, error: None, note: None };
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || tg_proxy::send_code(&phone))
-                            .await
-                            .unwrap_or_else(|e| Err(anyhow::anyhow!("join: {e}")))
-                            .map(|r| r.login_token)
-                            .map_err(|e| e.to_string())
-                    },
-                    Msg::TgSendCodeFinished,
-                )
-            }
-            Msg::TgSendCodeFinished(res) => {
-                self.model.tg_status.busy = false;
-                match res {
-                    Ok(token) => {
-                        self.model.data.tg_login_token = token;
-                        self.model.tg_status.note = Some("код отправлен в telegram".into());
-                        self.model.step = Step::TgUserbotCode;
-                    }
-                    Err(e) => {
-                        self.model.tg_status.error = Some(e);
-                    }
-                }
-                Task::none()
-            }
-
-            Msg::TgVerifyCode => {
-                let token = self.model.data.tg_login_token.clone();
-                let code = self.model.data.tg_code.clone();
-                self.model.tg_status = ui::AsyncStatus { busy: true, error: None, note: None };
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || tg_proxy::verify_code(&token, &code))
-                            .await
-                            .unwrap_or_else(|e| Err(anyhow::anyhow!("join: {e}")))
-                            .map(|r| match r {
-                                tg_proxy::VerifyCodeResult::Success(s) => TgVerifyOutcome {
-                                    success: Some(TgAuthSuccess {
-                                        session_string: s.session_string,
-                                        api_id: s.api_id,
-                                        api_hash: s.api_hash,
-                                    }),
-                                    needs_2fa_login_token: None,
-                                },
-                                tg_proxy::VerifyCodeResult::Needs2Fa { login_token } => {
-                                    TgVerifyOutcome {
-                                        success: None,
-                                        needs_2fa_login_token: Some(login_token),
-                                    }
-                                }
-                            })
-                            .map_err(|e| e.to_string())
-                    },
-                    Msg::TgVerifyCodeFinished,
-                )
-            }
-            Msg::TgVerifyCodeFinished(res) => {
-                self.model.tg_status.busy = false;
-                match res {
-                    Ok(out) => {
-                        if let Some(s) = out.success {
-                            self.model.data.tg_session_string = s.session_string;
-                            self.model.data.tg_resolved_api_id = s.api_id.to_string();
-                            self.model.data.tg_resolved_api_hash = s.api_hash;
-                            self.model.tg_status.note = Some("вход выполнен".into());
-                            self.model.step = Step::LlmPicker;
-                        } else if let Some(token) = out.needs_2fa_login_token {
-                            self.model.data.tg_login_token = token;
-                            self.model.data.tg_needs_2fa = true;
-                            self.model.tg_status.note = Some("включена двухфакторная — введи пароль".into());
-                            self.model.step = Step::TgUserbot2Fa;
-                        }
-                    }
-                    Err(e) => {
-                        self.model.tg_status.error = Some(e);
-                    }
-                }
-                Task::none()
-            }
-
-            Msg::TgVerifyPassword => {
-                let token = self.model.data.tg_login_token.clone();
-                let pass = self.model.data.tg_2fa.clone();
-                self.model.tg_status = ui::AsyncStatus { busy: true, error: None, note: None };
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || tg_proxy::verify_password(&token, &pass))
-                            .await
-                            .unwrap_or_else(|e| Err(anyhow::anyhow!("join: {e}")))
-                            .map(|s| TgAuthSuccess {
-                                session_string: s.session_string,
-                                api_id: s.api_id,
-                                api_hash: s.api_hash,
-                            })
-                            .map_err(|e| e.to_string())
-                    },
-                    Msg::TgVerifyPasswordFinished,
-                )
-            }
-            Msg::TgVerifyPasswordFinished(res) => {
-                self.model.tg_status.busy = false;
-                match res {
-                    Ok(s) => {
-                        self.model.data.tg_session_string = s.session_string;
-                        self.model.data.tg_resolved_api_id = s.api_id.to_string();
-                        self.model.data.tg_resolved_api_hash = s.api_hash;
-                        self.model.tg_status.note = Some("вход выполнен".into());
-                        self.model.step = Step::LlmPicker;
-                    }
-                    Err(e) => {
-                        self.model.tg_status.error = Some(e);
-                    }
-                }
-                Task::none()
-            }
-
             // LLM
             Msg::LlmPresetChanged(v) => {
                 self.model.data.llm_preset = v;
@@ -320,7 +176,7 @@ impl App {
                 Task::none()
             }
             Msg::AgeChanged(v) => {
-                self.model.data.age = v.clamp(14, 99);
+                self.model.data.age = v.clamp(18, 60);
                 Task::none()
             }
             Msg::TzQueryChanged(v) => {
@@ -387,10 +243,6 @@ impl App {
             Msg::GlobalPaste => {
                 let target = match self.model.step {
                     Step::TgBotToken => Some(PasteTarget::TgToken),
-                    Step::TgUserbotApi => None,
-                    Step::TgUserbotPhone => Some(PasteTarget::TgPhone),
-                    Step::TgUserbotCode => Some(PasteTarget::TgCode),
-                    Step::TgUserbot2Fa => Some(PasteTarget::Tg2Fa),
                     Step::LlmConfig => None,
                     Step::Persona => Some(PasteTarget::TzQuery),
                     Step::Notes => Some(PasteTarget::Notes),
@@ -495,24 +347,10 @@ fn next_step(s: Step, d: &WizardData) -> Step {
             if d.mode == "bot" {
                 TgBotToken
             } else {
-                TgUserbotSource
-            }
-        }
-        TgBotToken => LlmPicker,
-        TgUserbotSource => match d.userbot_source {
-            UserbotAuthSource::Owner => TgUserbotPhone,
-            UserbotAuthSource::Own => TgUserbotApi,
-        },
-        TgUserbotApi => TgUserbotPhone,
-        TgUserbotPhone => TgUserbotCode,
-        TgUserbotCode => {
-            if d.tg_needs_2fa {
-                TgUserbot2Fa
-            } else {
                 LlmPicker
             }
         }
-        TgUserbot2Fa => LlmPicker,
+        TgBotToken => LlmPicker,
         LlmPicker => LlmConfig,
         LlmConfig => Persona,
         Persona => {
@@ -537,21 +375,11 @@ fn prev_step(s: Step, d: &WizardData) -> Step {
         Welcome => Welcome,
         TgMode => Welcome,
         TgBotToken => TgMode,
-        TgUserbotSource => TgMode,
-        TgUserbotApi => TgUserbotSource,
-        TgUserbotPhone => match d.userbot_source {
-            UserbotAuthSource::Owner => TgUserbotSource,
-            UserbotAuthSource::Own => TgUserbotApi,
-        },
-        TgUserbotCode => TgUserbotPhone,
-        TgUserbot2Fa => TgUserbotCode,
         LlmPicker => {
             if d.mode == "bot" {
                 TgBotToken
-            } else if d.tg_needs_2fa {
-                TgUserbot2Fa
             } else {
-                TgUserbotCode
+                TgMode
             }
         }
         LlmConfig => LlmPicker,
@@ -656,11 +484,6 @@ fn paste_into(
     let trimmed = value.trim().to_string();
     match target {
         TgToken => d.tg_token = trimmed,
-        TgApiId => d.tg_api_id = trimmed,
-        TgApiHash => d.tg_api_hash = trimmed,
-        TgPhone => d.tg_phone = trimmed,
-        TgCode => d.tg_code = trimmed,
-        Tg2Fa => d.tg_2fa = trimmed,
         LlmModel => d.llm_model = trimmed,
         LlmKey => d.llm_api_key = trimmed,
         LlmBaseUrl => d.llm_base_url = trimmed,

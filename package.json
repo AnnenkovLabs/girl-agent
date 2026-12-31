@@ -1,7 +1,7 @@
 {
   "name": "@thesashadev/girl-agent",
-  "version": "0.4.12",
-  "description": "Telegram AI persona engine with memory, schedule, relationship state and MTProto userbot mode.",
+  "version": "1.0.0",
+  "description": "ИИ-девушка для Telegram, у которой есть своя жизнь: день, сон, настроение, память и отношения.",
   "type": "module",
   "bin": {
     "girl-agent": "dist/cli.js"
@@ -9,7 +9,6 @@
   "main": "dist/cli.js",
   "files": [
     "dist",
-    "templates",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -17,12 +16,12 @@
   "scripts": {
     "build": "npm run build:server && npm run build:webui",
     "build:server": "tsup",
-    "build:termux": "npm run build:server -- --env.NODE_OPTIONS=--max-old-space-size=384 && cd webui && npm install --silent --no-audit --no-fund && npm run build -- --minify=false",
-    "build:webui": "cd webui && npm install --silent --no-audit --no-fund && npm run build",
+    "build:webui": "cd webui && npm ci --no-audit --no-fund && npm run build",
     "dev": "tsx src/cli.ts",
     "dev:webui": "cd webui && npm run dev",
     "start": "node dist/cli.js",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
     "prepublishOnly": "npm run build"
   },
   "author": "TheSashaDev (void)",
@@ -30,37 +29,39 @@
   "keywords": [
     "telegram",
     "ai",
-    "agent",
-    "webui",
-    "mcp",
+    "companion",
+    "persona",
     "userbot",
     "llm",
-    "persona",
+    "character",
     "anthropic",
-    "openai"
+    "openai",
+    "ollama"
   ],
   "engines": {
-    "node": ">=18.18"
+    "node": ">=22.13"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.32.1",
-    "@modelcontextprotocol/sdk": "^1.0.4",
-    "grammy": "^1.30.0",
-    "input": "^1.0.1",
+    "@anthropic-ai/sdk": "^1.25.0",
+    "grammy": "^1.48.1",
     "mri": "^1.2.0",
-    "openai": "^4.77.0",
-    "socks-proxy-agent": "^10.0.0",
-    "telegram": "^2.26.16",
-    "ws": "^8.18.0"
+    "openai": "^7.83.0",
+    "socks-proxy-agent": "^10.1.1",
+    "telegram": "^2.26.22"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
-    "@types/ws": "^8.5.13",
-    "tsup": "^8.3.5",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "@types/node": "^22.20.8",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3"
   },
   "overrides": {
     "ip-address": "^10.2.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AnnenkovLabs/girl-agent.git"
+  },
+  "homepage": "https://girl-agent.com",
+  "bugs": "https://github.com/AnnenkovLabs/girl-agent/issues"
 }

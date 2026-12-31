@@ -14,7 +14,8 @@ use anyhow::{anyhow, Context, Result};
 use girl_agent_shared::paths;
 use serde_json::{json, Value};
 
-use crate::config::{UserbotAuthSource, WizardData};
+use crate::config::WizardData;
+use crate::data::{COMMUNICATION_PRESETS, SLEEP_PRESETS};
 
 #[cfg(feature = "embed-runtime")]
 const NODE_EXE_XZ: &[u8] = include_bytes!("../runtime/node.exe.xz");
@@ -73,7 +74,7 @@ pub fn run(data: &WizardData, progress: Sender<InstallProgress>) -> Result<Insta
 
     let node_name = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
     let node_path = final_runtime_dir.join(node_name);
-    let cli_path = final_runtime_dir.join("cli.js");
+    let cli_path = final_runtime_dir.join("dist").join("cli.js");
 
     if NODE_EXE_XZ.is_empty() {
         log.push_str("[skip] embed-runtime feature off — runtime not extracted\n");
@@ -142,10 +143,18 @@ pub fn run(data: &WizardData, progress: Sender<InstallProgress>) -> Result<Insta
         note: "создаю папку профиля…".into(),
     });
 
-    let cfg = build_config_json(data);
     if data.slug.is_empty() {
         return Err(anyhow!("слаг профиля пустой — повтори ввод имени"));
     }
+    // повторный запуск не должен затирать профиль с тем же именем (ключи, сессия)
+    let mut data = data.clone();
+    let base = data.slug.clone();
+    let mut n = 2;
+    while data_root.join(&data.slug).join("config.json").exists() {
+        data.slug = format!("{base}-{n}");
+        n += 1;
+    }
+    let cfg = build_config_json(&data);
     let profile_dir = data_root.join(&data.slug);
     fs::create_dir_all(&profile_dir)
         .with_context(|| format!("create {}", profile_dir.display()))?;
@@ -212,25 +221,9 @@ fn build_config_json(d: &WizardData) -> Value {
     let now = chrono::Utc::now().to_rfc3339();
 
     let telegram = if d.mode == "bot" {
-        json!({ "botToken": d.tg_token })
+        json!({ "botToken": d.tg_token.trim() })
     } else {
-        let api_id_str = if d.tg_resolved_api_id.is_empty() { d.tg_api_id.as_str() } else { d.tg_resolved_api_id.as_str() };
-        let api_id_num: Option<i64> = api_id_str.trim().parse().ok();
-        let api_hash = if d.tg_resolved_api_hash.is_empty() { d.tg_api_hash.as_str() } else { d.tg_resolved_api_hash.as_str() };
-        let mut obj = serde_json::Map::new();
-        if let Some(n) = api_id_num {
-            obj.insert("apiId".into(), Value::from(n));
-        }
-        obj.insert("apiHash".into(), Value::from(api_hash.to_string()));
-        obj.insert("phone".into(), Value::from(d.tg_phone.clone()));
-        if !d.tg_session_string.is_empty() {
-            obj.insert("sessionString".into(), Value::from(d.tg_session_string.clone()));
-        }
-        obj.insert(
-            "ownedByProxy".into(),
-            Value::from(matches!(d.userbot_source, UserbotAuthSource::Owner)),
-        );
-        Value::Object(obj)
+        json!({})
     };
 
     let llm = json!({
@@ -241,17 +234,21 @@ fn build_config_json(d: &WizardData) -> Value {
         "model": d.llm_model,
     });
 
-    let sleep_custom = if d.sleep_preset == "custom" {
-        Some(json!({
-            "fromHour": d.sleep_custom_from,
-            "toHour": d.sleep_custom_to,
-            "wakeChance": (d.sleep_custom_wake_chance as f64) / 100.0,
-        }))
+    let (sleep_from, sleep_to, wake_chance) = if d.sleep_preset == "custom" {
+        (d.sleep_custom_from, d.sleep_custom_to, d.sleep_custom_wake_chance as f64 / 100.0)
     } else {
-        None
+        let p = SLEEP_PRESETS
+            .iter()
+            .find(|p| p.id == d.sleep_preset)
+            .unwrap_or(&SLEEP_PRESETS[0]);
+        (p.from_h, p.to_h, (p.wake_chance as f64 * 100.0).round() / 100.0)
     };
+    let communication = COMMUNICATION_PRESETS
+        .iter()
+        .find(|c| c.id == d.communication)
+        .unwrap_or(&COMMUNICATION_PRESETS[0]);
 
-    let mut profile = json!({
+    json!({
         "slug": d.slug,
         "name": d.name,
         "age": d.age,
@@ -259,22 +256,21 @@ fn build_config_json(d: &WizardData) -> Value {
         "tz": d.tz,
         "mode": d.mode,
         "stage": d.stage,
-        "communicationPreset": d.communication,
-        "sleepPreset": d.sleep_preset,
+        "communication": {
+            "notifications": communication.notifications,
+            "messageStyle": communication.message_style,
+            "initiative": communication.initiative,
+            "lifeSharing": communication.life_sharing,
+        },
+        "sleepFrom": sleep_from,
+        "sleepTo": sleep_to,
+        "nightWakeChance": wake_chance,
         "privacy": d.privacy,
         "personaNotes": d.persona_notes,
         "createdAt": now,
         "llm": llm,
         "telegram": telegram,
-        "vibe": "warm",
-        "notifications": "normal",
-    });
-    if let Some(custom) = sleep_custom {
-        if let Some(obj) = profile.as_object_mut() {
-            obj.insert("sleepCustom".into(), custom);
-        }
-    }
-    profile
+    })
 }
 
 #[allow(dead_code)]
@@ -291,4 +287,26 @@ fn installer_runtime_dir() -> PathBuf {
         }
     }
     Path::new("runtime").to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_uses_fields_the_cli_reads() {
+        let d = WizardData {
+            mode: "web".into(),
+            sleep_preset: "late".into(),
+            communication: "alt".into(),
+            ..WizardData::default()
+        };
+        let cfg = build_config_json(&d);
+        assert_eq!(cfg["sleepFrom"], 2);
+        assert_eq!(cfg["sleepTo"], 11);
+        assert_eq!(cfg["nightWakeChance"], 0.05);
+        assert_eq!(cfg["communication"]["messageStyle"], "one-liners");
+        assert_eq!(cfg["telegram"], json!({}));
+        assert_eq!(cfg["age"], 18);
+    }
 }

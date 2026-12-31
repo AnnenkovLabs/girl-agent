@@ -1,70 +1,30 @@
 ---
-title: Добро пожаловать
-description: Документация girl-agent — ИИ-девушка в Telegram с памятью, расписанием и реалистичным поведением.
+title: girl-agent
+description: ИИ-девушка, у которой есть своя жизнь. День, сон, настроение, память и отношения.
 ---
 
 import { Cards, Card } from "fumadocs-ui/components/card";
-import { Sparkles, Code2, Rocket, Settings2, Bot, Heart } from "lucide-react";
 
-`girl-agent` — это движок ИИ-персонажа для Telegram. Она ведёт себя как живой человек: спит,
-обижается, иногда игнорит, помнит вчерашнее, имеет настроение и расписание. Никаких
-"конечно, я понимаю", никакого markdown, никаких ChatGPT-повадок.
+girl-agent это девушка, с которой переписываются. У неё свой день: она спит, бывает занята, берёт телефон не по твоей команде, обижается и помнит, о чём вы говорили. Разговаривать можно прямо в браузере, Telegram подключается потом, если захочешь.
 
-Этот сайт — полная документация по проекту. Она разделена на **два независимых трека**:
+```bash
+npm install -g https://github.com/AnnenkovLabs/girl-agent/releases/latest/download/girl-agent.tgz
+girl-agent
+```
 
-<Cards>
-  <Card
-    icon={<Sparkles />}
-    title="Для пользователей"
-    description="Установка, мастер настройки, WebUI, выбор LLM, профили, стадии. Никакого кода — только понятные шаги."
-    href="/docs/users"
-  />
-  <Card
-    icon={<Code2 />}
-    title="Для разработчиков"
-    description="Архитектура движка, REST API, формат аддонов, headless-режим, миграции, presets, MCP."
-    href="/docs/developers"
-  />
-</Cards>
-
-## Что это вообще такое
-
-Это не "GPT в тг с промптом". Поведение собирается из нескольких слоёв:
-
-- **Presence** — она не всегда онлайн. Заходит по своему паттерну (phone-attached, evening-only,
-  night-owl и т.д.), а не сидит в чате 24/7.
-- **Sleep** — ночью спит. Если хочешь, чтобы ответила в 3 ночи — используй команду `:wake`.
-- **Daily life** — у каждого дня есть расписание: пары, работа, дорога. Если она на занятиях,
-  телефон может быть недоступен.
-- **9 стадий отношений** — от "дала тг, но холодная" до "давно вместе". Каждая стадия меняет
-  тепло, флирт, длину ответов, шанс игнора.
-- **5 счётчиков** — интерес, доверие, привлекательность, раздражение, неловкость. Меняются от
-  каждого диалога.
-- **Конфликт-система** — если давить, спамить или нарушать границы, она замолкает на часы или дни.
-- **Memory Palace** — иерархическая долговременная память: важные факты, события, обещания,
-  открытые темы.
-- **Anti-AI** — промпт жёстко запрещает markdown, "конечно", "я понимаю", эмодзи-ряды,
-  симметричные конструкции и всё что моментально палит ChatGPT.
-- **Userbot mode** — настоящий Telegram-аккаунт через MTProto, не бот. Ставит реакции, читает,
-  печатает, удаляет, редактирует — выглядит как живой человек.
-
-## Быстрый старт
+Нужен Node.js 22.13 или новее. Откроется [http://localhost:3000](http://localhost:3000).
 
 <Cards>
-  <Card icon={<Rocket />} title="Установка за 1 команду" href="/docs/users/installation" description="curl | sh — без node на машине, без sudo, без конфликтов." />
-  <Card icon={<Settings2 />} title="WebUI и мастер" href="/docs/users/webui" description="Открываешь http://localhost:3000, проходишь визард, нажимаешь старт." />
-  <Card icon={<Bot />} title="Bot vs Userbot" href="/docs/users/telegram-modes" description="Понять разницу между бот-режимом и MTProto-юзерботом." />
-  <Card icon={<Heart />} title="Профили общения" href="/docs/users/communication-profiles" description="Милая, альтушка, болтушка — 5 готовых пресетов поведения." />
+  <Card title="Быстрый старт" href="/docs/users/quick-start" description="Запуск и первый разговор" />
+  <Card title="Пользоваться" href="/docs/users" description="Telegram, модели, характер, сервер, обновление" />
+  <Card title="Не работает" href="/docs/users/troubleshooting" description="Молчит, ключ не принят, Telegram не подключается" />
+  <Card title="Разработчикам" href="/docs/developers" description="Как устроено и как помочь проекту" />
 </Cards>
 
-## Сообщество и поддержка
+## Где спросить
 
-- 💬 **Telegram-канал:** [@GirlAgentAI](https://t.me/GirlAgentAI)
-- 🗣️ **Чат сообщества:** [@GirlAgentAI_chat](https://t.me/GirlAgentAI_chat)
-- 🐛 **Баги и фичи:** [GitHub Issues](https://github.com/TheSashaDev/girl-agent/issues)
-- 📬 **Создатель:** [@voided_net](https://t.me/voided_net)
-
-## Это бета
-
-Проект активно дорабатывается. Если что-то не работает — пиши в Issues или в чат сообщества,
-поправим.
+- Новости: [@GirlAgentNews](https://t.me/GirlAgentNews)
+- Чат: [@GirlAgentChat](https://t.me/GirlAgentChat)
+- Автор: [@felxon](https://t.me/felxon)
+- Баги и идеи: [GitHub Issues](https://github.com/AnnenkovLabs/girl-agent/issues)
+- Сайт: [girl-agent.com](https://girl-agent.com)

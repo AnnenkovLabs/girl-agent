@@ -2,81 +2,61 @@
 
 ## Project Overview
 
-girl-agent — AI persona engine for Telegram. Simulates realistic girl behavior in chat: presence patterns, sleep, busy schedule, relationship stages, conflict system, memory, anti-AI prompting. Supports bot mode (Grammy) and userbot mode (MTProto/GramJS).
+girl-agent is an AI persona that lives her own life: a planned day, sleep, memory, feelings, relationship stages. She talks in the browser and, optionally, in Telegram as a bot (grammY) or a real account (GramJS).
 
 ## Tech Stack
 
-- **Runtime**: Node.js >= 20, TypeScript, ESM
-- **TUI**: React + Ink (terminal UI framework)
-- **Build**: tsup (single-file bundle `dist/cli.js`)
-- **Telegram**: Grammy (bot mode), GramJS/`telegram` (userbot mode)
-- **LLM**: OpenAI-compatible + Anthropic SDK
-- **Desktop**: Rust/iced (in `desktop-rs/`)
+- **Runtime**: Node.js >= 22.13 (`node:sqlite`), TypeScript, ESM
+- **Server build**: tsup, entry `dist/cli.js`
+- **Web UI**: React + Vite in `webui/`, built into `dist/webui`
+- **Telegram**: grammY (bot), GramJS/`telegram` (account)
+- **LLM**: Anthropic SDK, OpenAI SDK, native Ollama API
+- **Desktop**: Rust/iced in `desktop-rs/`, drives the CLI over NDJSON
 
 ## Project Structure
 
 ```
 src/
-  cli.tsx              # CLI entry point, flag parsing, subcommands
-  server.ts            # Headless server mode (no TTY)
-  headless.ts          # JSON-events output for desktop wrapper
-  types.ts             # All shared types (ProfileConfig, StageId, BusySlot, etc.)
-  storage/md.ts        # Profile storage: config.json, logs, memory, agenda
+  cli.ts            # Node check, then loads main.ts
+  main.ts           # Flags, server mode, profile from file or env
+  hub.ts            # All profiles: start, stop, reconnect, create, delete
+  girl.ts           # One girl: incoming -> when she looks -> one LLM call -> reply
   engine/
-    runtime.ts         # Main runtime — orchestrates all modules
-    presence.ts        # Online/offline simulation, busy slots, sleep
-    behavior-tick.ts   # Per-message decision: reply/ignore/delay/reaction
-    conflict.ts        # Conflict escalation and cold periods
-    daily-life.ts      # Daily schedule generation
-    daily-summarizer.ts
-    persona-gen.ts     # LLM-based persona/speech/boundaries generation
-    prompt.ts          # System prompt assembly
-    hormones.ts        # Mood/hormone simulation
-    agenda.ts          # Proactive messaging scheduler
-    realism.ts         # Anti-AI realism rules
-    security.ts        # Input sanitization
-    stickers.ts        # Sticker reactions
-    media.ts           # Media handling
-    reflect.ts         # Self-reflection after conversations
-  telegram/
-    bot.ts             # Grammy bot adapter
-    userbot.ts         # GramJS userbot adapter
-  wizard/index.tsx     # Ink TUI wizard for profile creation
-  dashboard/index.tsx  # Ink TUI dashboard (runtime monitoring)
-  presets/
-    llm.ts             # LLM provider presets
-    stages.ts          # Relationship stage presets (met-irl -> long-term)
-    communication.ts   # Communication style presets (normal/cute/alt/clingy/chatty)
-    mcp.ts             # MCP integration presets
-  data/
-    timezones.ts       # Timezone utilities
-    names.ts           # Name pools by nationality
-  llm/                 # LLM client wrappers
-  mcp/                 # MCP server implementations
+    life.ts         # Her day: blocks, sleep, when she picks up the phone
+    heart.ts        # Scores, stages, hurts, wording of feelings
+    mind.ts         # Prompts (full and compact), reply parser, night diary
+  llm.ts            # Model clients, context size for local servers, human errors
+  db.ts             # SQLite: messages, notes, diary, plans, journal
+  config.ts         # config.json, data folder
+  presets.ts        # Stages, styles, providers
+  persona.ts        # Ready characters, persona generation, cards
+  legacy.ts         # Import of 0.x profiles
+  channel.ts        # Interface between the engine and Telegram
+  telegram/         # bot.ts, account.ts (QR login), proxy.ts
+  web/server.ts     # HTTP API + SSE + static
+  headless.ts       # --json-events protocol for the desktop app
+webui/src/          # Scene (her window), Chat, Panel, Onboarding, Telegram, Brain
+test/               # node:test, virtual clock, fake model and Telegram
 ```
 
 ## Commands
 
 ```bash
-npm install            # Install dependencies
-npm run dev            # Run from source (tsx)
-npm run build          # Build dist/cli.js (tsup)
-npm run typecheck      # Type check (tsc --noEmit)
-npm run start          # Run built dist/cli.js
+npm install
+npm run dev          # server from source
+npm run dev:webui    # web UI with hot reload
+npm run typecheck
+npm test
+npm run build        # dist/cli.js + dist/webui
 ```
 
 ## Data Directory
 
-Profiles are stored in `./data/<slug>/` (or `$GIRL_AGENT_DATA/<slug>/`):
-- `config.json` — profile configuration (ProfileConfig)
-- `persona.md`, `speech.md`, `boundaries.md` — LLM-generated persona files
-- `communication.md` — communication style description
-- `relationship.md` — relationship state + score
-- `long-term.md` — long-term memory
-- `agenda.json` — proactive messaging schedule
-- `log/<YYYY-MM-DD>.md` — daily conversation logs
-- `memory/daily/<YYYY-MM-DD>.md` — daily summaries
-- `memory/episodes/` — episode memories
+Profiles live in `$GIRL_AGENT_DATA/<slug>/` (default: the user data folder, `girl-agent --list` prints it):
+- `config.json`: settings and secrets, mode 0600
+- `persona.md`, `speech.md`, `boundaries.md`: who she is, editable by hand
+- `girl.db`: messages, memory, diary, plans, journal
+- `media/`: pictures
 
 ## Coding Conventions
 
@@ -84,13 +64,13 @@ Profiles are stored in `./data/<slug>/` (or `$GIRL_AGENT_DATA/<slug>/`):
 - Imports: use `.js` extension in import paths (ESM requirement)
 - Comments and user-facing strings: Russian (Cyrillic)
 - No default exports; use named exports
-- Types in `src/types.ts`; presets in `src/presets/`
+- Types live next to the code that owns them; presets in `src/presets.ts`
 - No `any` unless wrapping external untyped APIs (e.g., mri argv)
-- Run `npm run typecheck` before every commit
+- Run `npm run typecheck` and `npm test` before every commit
 
 ## PR Checklist
 
-1. `npm run typecheck` passes
+1. `npm run typecheck` and `npm test` pass
 2. `npm run build` produces working `dist/cli.js`
 3. No changes to `data/`, `dist/`, `.env`, or secrets
 4. Version bump via `npm version patch|minor|major --no-git-tag-version` for releases
@@ -100,18 +80,16 @@ Profiles are stored in `./data/<slug>/` (or `$GIRL_AGENT_DATA/<slug>/`):
 
 ## Key Design Decisions
 
-- **Presence simulation**: Girls have realistic online patterns (phone-attached, burst-checker, rare-checker, evening-only, night-owl). Not always available.
-- **Relationship stages**: 9 stages from "met-irl-got-tg" to "dumped", each with numeric ID (1-9). Stages affect behavior, reply speed, ignore chance.
-- **Conflict system**: Escalates on spam/pressure. Cold periods = silence for hours/days.
-- **Anti-AI**: System prompt strictly forbids markdown formatting, "of course", "I understand", emoji rows, questions at end of messages.
-- **WSS by default**: Telegram connections use WebSocket (port 443) to bypass ISP blocks.
-- **Migration system**: `src/migrations/` contains versioned data migration scripts. Run via `npx @thesashadev/girl-agent update`.
+- **One LLM call per turn.** Mood, notes, plans and the messages come back in one tagged answer. Only text inside `<msg>` is ever sent.
+- **The day is code, not a prompt.** `life.ts` always produces a full day without the model; the model may only make it livelier.
+- **Small and local models get another prompt.** `isSmall` picks `compactAsk`: short system text, real chat roles, no tags.
+- **Cyrillic and regexes**: `\w`, `\W` and `\b` do not know Russian letters. Use `\p{L}` with the `u` flag.
+- **Nothing fails silently.** Every problem goes to her journal and to `explain()` in plain words.
+- **Strangers never see the owner's chat**, and she is always 18+.
 
 ## Adding New Features
 
-- **New LLM preset**: Add to `src/presets/llm.ts`
-- **New MCP integration**: Add preset to `src/presets/mcp.ts`, implementation to `src/mcp/`
-- **New stage**: Add to `STAGE_PRESETS` in `src/presets/stages.ts`, add StageId to `src/types.ts`
-- **New communication preset**: Add to `COMMUNICATION_PRESETS` in `src/presets/communication.ts`
-- **New engine module**: Add to `src/engine/`, wire into `runtime.ts`
-- **Data migration**: Create `src/migrations/XXXX-description.ts`, register in `src/migrations/index.ts`
+- **LLM provider, stage, style**: `src/presets.ts`
+- **Ready character**: `CHARACTERS` in `src/persona.ts`
+- **New messenger**: implement `Channel` from `src/channel.ts`, wire it in `src/hub.ts`
+- **User-facing change**: add it to the current section of `CHANGELOG.md` and `docs/changelogs/<version>/ru.md`

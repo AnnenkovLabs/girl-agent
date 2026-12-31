@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up QEMU (multi-arch)
         uses: docker/setup-qemu-action@v3
@@ -26,18 +26,21 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
+      # Публичный адрес образа: ghcr.io/thesashadev/girl-agent. Репозиторий живёт в другой
+      # организации, поэтому туда нужен секрет GHCR_TOKEN (PAT thesashadev с write:packages).
+      # Без него образ уходит в ghcr.io владельца репозитория.
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: ${{ secrets.GHCR_TOKEN != '' && 'thesashadev' || github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Compute image tags
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/girl-agent
+          images: ghcr.io/${{ secrets.GHCR_TOKEN != '' && 'thesashadev' || github.repository_owner }}/girl-agent
           tags: |
             type=ref,event=branch
             type=ref,event=tag
@@ -48,6 +51,9 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
+          build-args: |
+            GIRL_AGENT_TG_API_ID=${{ secrets.GIRL_AGENT_TG_API_ID }}
+            GIRL_AGENT_TG_API_HASH=${{ secrets.GIRL_AGENT_TG_API_HASH }}
           context: .
           file: Dockerfile
           platforms: linux/amd64,linux/arm64

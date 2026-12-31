@@ -1,5 +1,5 @@
 {
   "title": "girl-agent",
-  "pages": ["index", "---Документация---", "users", "developers"],
+  "pages": ["index", "users", "developers"],
   "defaultOpen": true
 }

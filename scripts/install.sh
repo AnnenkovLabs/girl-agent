@@ -8,12 +8,11 @@
 #      каталог ~/.local/share/girl-agent/runtime/ (без sudo, без /usr/local).
 #   2. Ставит сам пакет `@thesashadev/girl-agent` в тот же изолированный prefix.
 #   3. Кладёт shim-скрипт `girl-agent` в ~/.local/bin/.
-#   4. Если уже есть docker — предлагает docker-вариант (ещё меньше зависит от
-#      системы, ноль шансов на конфликты версий).
+#   4. С флагом --docker собирает образ из репозитория.
 #   5. Не трогает существующий node, npm, ничего глобально.
 #
 # Поддерживается: linux x86_64/aarch64, macOS x86_64/arm64, WSL, Android (Termux).
-# В чистом Windows — используй .exe инсталлер из github releases.
+# В чистом Windows: Node.js 22.13+ с nodejs.org и npm install -g <RELEASE_URL>.
 
 set -eu
 
@@ -27,13 +26,15 @@ die() { printf "%s[girl-agent]%s %sошибка:%s %s\n" "$B" "$D" "$R" "$D" "$1
 
 # -------- CLI flags --------
 MODE="auto"        # auto | local | docker
-NODE_VERSION="22.12.0"
+NODE_VERSION="22.24.0"  # линейка 22: у неё есть сборки и под armv7l, и под старые macOS
 PKG_VERSION="latest"
 TERMUX_NATIVE_PREFIX="${PREFIX:-}"
 INSTALL_PREFIX="$HOME/.local/share/girl-agent"
 BIN_DIR="$HOME/.local/bin"
 DATA_DIR="$HOME/.local/share/girl-agent/data"
-DOCKER_IMAGE="ghcr.io/thesashadev/girl-agent:latest"
+DOCKER_IMAGE="girl-agent:latest"
+DOCKER_SOURCE="https://github.com/AnnenkovLabs/girl-agent.git"
+RELEASE_URL="https://github.com/AnnenkovLabs/girl-agent/releases/latest/download/girl-agent.tgz"
 SKIP_PATH=0
 QUIET=0
 
@@ -53,12 +54,12 @@ girl-agent universal installer
 usage:
   curl -fsSL .../install.sh | sh
   curl -fsSL .../install.sh | sh -s -- --docker
-  curl -fsSL .../install.sh | sh -s -- --local --node-version=22.12.0
+  curl -fsSL .../install.sh | sh -s -- --local --node-version=${NODE_VERSION}
 
 flags:
   --docker            форсировать docker-вариант
   --local             форсировать локальную ноду + npm install
-  --node-version=X.Y.Z   нужная версия node (по умолч. ${NODE_VERSION})
+  --node-version=X.Y.Z   версия node, не ниже 22.13 (по умолч. ${NODE_VERSION})
   --version=X.Y.Z     версия @thesashadev/girl-agent (по умолч. latest)
   --prefix=<dir>      куда ставить (по умолч. \$HOME/.local/share/girl-agent)
   --bin-dir=<dir>     куда положить shim (по умолч. \$HOME/.local/bin)
@@ -66,17 +67,21 @@ flags:
   -q, --quiet         тише
 
 После установки:
-  girl-agent              # запуск ink-визарда (нужен TTY)
+  girl-agent              # открывает WebUI на http://localhost:3000
   girl-agent server --help
 
-Удаление:
-  rm -rf "${INSTALL_PREFIX}" "${BIN_DIR}/girl-agent"
+Удаление (профили в data/ останутся):
+  rm -rf "${INSTALL_PREFIX}/runtime" "${INSTALL_PREFIX}/lib" "${BIN_DIR}/girl-agent"
 EOF
       exit 0 ;;
     *) die "неизвестный флаг: $1 (--help для справки)" ;;
   esac
   shift
 done
+
+# node:sqlite без флагов есть только с 22.13
+node_ok() { printf '%s\n' "${1#v}" | awk -F. '{ exit !($1 > 22 || ($1 == 22 && $2 >= 13)) }'; }
+node_ok "$NODE_VERSION" || die "нужен Node.js 22.13 или новее, а --node-version=${NODE_VERSION}"
 
 # -------- detect platform --------
 # Termux — это не обычный linux: бинарники с nodejs.org там не работают (другой ABI),
@@ -96,7 +101,7 @@ detect_os() {
     Linux*) echo "linux" ;;
     Darwin*) echo "darwin" ;;
     CYGWIN*|MINGW*|MSYS*) echo "win" ;;
-    *) die "неподдерживаемая ОС: $(uname -s). для windows используй .exe инсталлер." ;;
+    *) die "неподдерживаемая ОС: $(uname -s). в Windows поставь Node.js 22.13+ с nodejs.org и выполни: npm install -g ${RELEASE_URL}" ;;
   esac
 }
 detect_arch() {
@@ -128,11 +133,8 @@ if [ "$MODE" = "auto" ]; then
   if [ "$OS" = "termux" ]; then
     say "Termux — docker не поддерживается, используем нативный node из pkg"
     MODE="termux"
-  elif command -v docker >/dev/null 2>&1; then
-    say "docker найден — используем docker-режим (нет конфликтов версий)"
-    MODE="docker"
   else
-    say "docker не найден — используем локальный режим (изолированная нода)"
+    say "локальный режим: изолированная нода, ничего глобально (Docker: флаг --docker)"
     MODE="local"
   fi
 elif [ "$OS" = "termux" ] && [ "$MODE" != "termux" ]; then
@@ -140,16 +142,21 @@ elif [ "$OS" = "termux" ] && [ "$MODE" != "termux" ]; then
   MODE="termux"
 fi
 
+# последняя версия берётся из релиза на GitHub, конкретная из npm
+PKG_SPEC="$RELEASE_URL"
+[ "$PKG_VERSION" = "latest" ] || PKG_SPEC="@thesashadev/girl-agent@${PKG_VERSION}"
+
 # -------- common: ensure dirs --------
 mkdir -p "$BIN_DIR" "$DATA_DIR"
 
 # -------- mode: docker --------
 install_docker() {
   command -v docker >/dev/null 2>&1 || die "docker не установлен. установи docker desktop / docker engine, или используй --local."
-  say "тяну ${DOCKER_IMAGE} (это занимает 30-60 сек)..."
-  if ! docker pull "$DOCKER_IMAGE" >&2; then
-    warn "не удалось pull образ (приватный пакет или нет сети)"
+  say "собираю ${DOCKER_IMAGE} из ${DOCKER_SOURCE} (пара минут)..."
+  if ! docker build -t "$DOCKER_IMAGE" "$DOCKER_SOURCE" >&2; then
+    warn "не удалось собрать образ"
     warn "переключаюсь на локальный режим (изолированная нода)..."
+    MODE="local"
     install_local
     return
   fi
@@ -158,12 +165,14 @@ install_docker() {
 #!/usr/bin/env sh
 # girl-agent docker shim
 set -eu
-IMAGE="${GIRL_AGENT_IMAGE:-ghcr.io/thesashadev/girl-agent:latest}"
+IMAGE="${GIRL_AGENT_IMAGE:-girl-agent:latest}"
 DATA="${GIRL_AGENT_DATA_HOST:-$HOME/.local/share/girl-agent/data}"
 mkdir -p "$DATA"
 
-# Если stdin/stdout оба TTY — запускаем интерактивно (ink-визард работает).
+# Если stdin/stdout оба TTY — запускаем интерактивно.
 # Иначе — обычный pipe (для systemd / cron / docker logs).
+# WebUI виден только с этого компьютера. Открыть наружу: GIRL_AGENT_BIND=0.0.0.0
+# Пароль от WebUI печатается при запуске, свой можно задать в GIRL_AGENT_PASSWORD.
 TTY_FLAGS="-i"
 if [ -t 0 ] && [ -t 1 ]; then
   TTY_FLAGS="-it"
@@ -171,7 +180,8 @@ fi
 
 exec docker run --rm $TTY_FLAGS \
   -v "$DATA:/data" \
-  -p "${GIRL_AGENT_PORT:-3000}:${GIRL_AGENT_PORT:-3000}" \
+  -p "${GIRL_AGENT_BIND:-127.0.0.1}:${GIRL_AGENT_PORT:-3000}:3000" \
+  -e GIRL_AGENT_PASSWORD \
   --user "$(id -u):$(id -g)" \
   -e "GIRL_AGENT_DATA=/data" \
   -e "GIRL_AGENT_HOST=0.0.0.0" \
@@ -185,6 +195,11 @@ SHIM
 
 # -------- mode: local --------
 install_local() {
+  [ "$OS" != "win" ] || die "в Windows поставь Node.js 22.13+ с nodejs.org и выполни: npm install -g ${RELEASE_URL}"
+  # там же, где данные ищет само приложение
+  if [ -n "${XDG_DATA_HOME:-}" ]; then DATA_DIR="$XDG_DATA_HOME/girl-agent/data"
+  elif [ "$OS" = "darwin" ]; then DATA_DIR="$HOME/Library/Application Support/girl-agent/data"
+  fi
   say "ставлю изолированную ноду v${NODE_VERSION} в ${INSTALL_PREFIX}/runtime/"
   mkdir -p "$INSTALL_PREFIX/runtime"
 
@@ -213,11 +228,13 @@ install_local() {
   NODE="$INSTALL_PREFIX/runtime/bin/node"
   NPM="$INSTALL_PREFIX/runtime/bin/npm"
   [ -x "$NODE" ] || die "node не нашёлся в $INSTALL_PREFIX/runtime/bin/"
+  "$NODE" --version >/dev/null 2>&1 || die "скачанная нода не запускается на этой системе (musl или старый glibc). Поставь Node.js 22.13+ из пакетов системы и выполни: npm install -g ${RELEASE_URL}"
 
   say "ставлю @thesashadev/girl-agent@${PKG_VERSION} в локальный prefix..."
   mkdir -p "$INSTALL_PREFIX/lib"
   # `npm install --prefix <dir>` — изолированная установка, не трогает глобал
-  "$NODE" "$NPM" install --prefix "$INSTALL_PREFIX/lib" --no-audit --no-fund --silent "@thesashadev/girl-agent@${PKG_VERSION}" \
+  # --ignore-scripts: нативные ускорители GramJS на части систем требуют компилятор, а без них всё работает на JS
+  "$NODE" "$NPM" install --prefix "$INSTALL_PREFIX/lib" --no-audit --no-fund --silent --ignore-scripts "$PKG_SPEC" \
     || die "npm install не удался"
 
   cat >"$BIN_DIR/girl-agent" <<EOF
@@ -243,19 +260,14 @@ install_termux() {
     pkg update -y >&2 || warn "pkg update с ошибкой, продолжаю"
     pkg install -y nodejs >&2 || die "не удалось pkg install nodejs"
   fi
-  NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
-  if [ "$NODE_MAJOR" -lt 18 ]; then
-    die "в Termux найден $(node --version), нужен Node.js 18.18+ (pkg upgrade && pkg install nodejs)"
-  fi
-  if [ "$NODE_MAJOR" -lt 20 ]; then
-    warn "в Termux найден $(node --version). Это поддерживается, но лучше обновиться: pkg upgrade && pkg install nodejs"
-  fi
+  node_ok "$(node --version 2>/dev/null || echo 0)" \
+    || die "в Termux найден Node.js $(node --version 2>/dev/null || echo '(не запускается)'), нужен 22.13+. Обнови: pkg upgrade && pkg install nodejs"
   say "node: $(node --version) (termux-native)"
 
   # Глобальная установка в Termux работает прямолинейно — npm пишет в $PREFIX/lib/node_modules
   # и кладёт shim в $PREFIX/bin. Никаких sudo не нужно.
   say "ставлю @thesashadev/girl-agent@${PKG_VERSION} глобально (в Termux ${TERMUX_RUNTIME_PREFIX})"
-  npm install -g --no-audit --no-fund --omit=optional --ignore-scripts "@thesashadev/girl-agent@${PKG_VERSION}" >&2 \
+  npm install -g --no-audit --no-fund --omit=optional --ignore-scripts "$PKG_SPEC" >&2 \
     || die "npm install -g не удался"
 
   if ! command -v girl-agent >/dev/null 2>&1; then
@@ -326,7 +338,7 @@ if [ "$OS" = "termux" ]; then
 проверить нет ли проблем с storage:
   ${B}termux-setup-storage${D}
 
-обновить: npm install -g @thesashadev/girl-agent@latest
+обновить: npm install -g ${RELEASE_URL}
 удалить: npm uninstall -g @thesashadev/girl-agent
 
 EOF
@@ -337,12 +349,15 @@ else
 
   ${B}girl-agent${D}                    # открывает WebUI на http://localhost:3000
   ${B}girl-agent server --help${D}      # серверный режим (config-файл / env vars)
-  ${B}girl-agent server --print-config > bot.json${D}
-  ${B}girl-agent server --config bot.json --headless${D}
 
 профили хранятся в: ${DATA_DIR}
 обновить: запусти install.sh ещё раз
-удалить: rm -rf ${INSTALL_PREFIX} ${BIN_DIR}/girl-agent
+удалить (профили останутся): rm -rf "${INSTALL_PREFIX}/runtime" "${INSTALL_PREFIX}/lib" "${BIN_DIR}/girl-agent"
 
 EOF
+  if [ "$MODE" = "docker" ]; then
+    say "открой http://localhost:3000, пароль появится в выводе girl-agent при запуске"
+  else
+    say "сервер по файлу настроек: girl-agent server --print-config > bot.json, потом girl-agent server --config bot.json"
+  fi
 fi

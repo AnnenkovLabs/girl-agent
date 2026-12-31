@@ -1,0 +1,93 @@
+---
+title: Сервер
+description: VPS, docker compose, systemd, переменные окружения и пароль.
+---
+
+Чтобы она была на связи круглые сутки, нужна машина, которая не выключается. Хватит любого VPS с Docker или Node.js 22.13+. Учти [лицензию](https://github.com/AnnenkovLabs/girl-agent/blob/master/LICENSE): использовать можно только некоммерчески.
+
+## Docker Compose
+
+```yaml title="docker-compose.yml"
+services:
+  girl-agent:
+    image: girl-agent
+    build: https://github.com/AnnenkovLabs/girl-agent.git
+    container_name: girl-agent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - girl-agent-data:/data
+
+volumes:
+  girl-agent-data:
+```
+
+```bash
+docker compose up -d
+docker compose logs girl-agent
+```
+
+## Как открыть интерфейс
+
+Порт выше открыт только самому серверу. Проще всего зайти через SSH-туннель со своего компьютера:
+
+```bash
+ssh -L 3000:localhost:3000 user@server
+```
+
+и открыть [http://localhost:3000](http://localhost:3000). Если нужен доступ из интернета, ставь перед ним обратный прокси с HTTPS: по голому HTTP пароль и переписка идут открытым текстом.
+
+## Пароль
+
+Если интерфейс слушает не localhost, нужен пароль. Задай `GIRL_AGENT_PASSWORD` или `--password`. Если не задать, он сгенерируется, напечатается в логе и сохранится в файле `webui-password` в папке данных. За обратным прокси пароль тоже спросят: без своего он лежит в этом файле.
+
+## systemd
+
+```bash
+npm install -g https://github.com/AnnenkovLabs/girl-agent/releases/latest/download/girl-agent.tgz
+girl-agent server --print-systemd
+```
+
+Команда печатает юнит. Проверь в нём пути и пользователя, сохрани в `/etc/systemd/system/girl-agent.service`. Юнит берёт настройки из `~/.config/girl-agent/bot.json`, создай этот файл (см. ниже). Затем:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now girl-agent
+journalctl -u girl-agent -f
+```
+
+## Настройка из файла
+
+```bash
+girl-agent server --print-config > bot.json
+# впиши в bot.json имя, ключ и токен
+girl-agent server --config bot.json
+```
+
+`girl-agent server --print-docker` печатает заготовки для Docker.
+
+## Переменные окружения
+
+Без `--config` команда `server` собирает профиль из переменных, если задана хотя бы одна из `GIRL_AGENT_TOKEN`, `GIRL_AGENT_API_KEY` или `GIRL_AGENT_TG_SESSION`.
+
+| Переменная | Что задаёт |
+| --- | --- |
+| `GIRL_AGENT_DATA` | папка с данными |
+| `GIRL_AGENT_HOST`, `GIRL_AGENT_PORT` | адрес и порт интерфейса |
+| `GIRL_AGENT_PASSWORD` | пароль интерфейса |
+| `GIRL_AGENT_MODE` | `web`, `bot` или `userbot` |
+| `GIRL_AGENT_TOKEN` | токен бота |
+| `GIRL_AGENT_TG_API_ID`, `GIRL_AGENT_TG_API_HASH`, `GIRL_AGENT_TG_SESSION` | обычный аккаунт (свои `api_id` и `api_hash` нужны, только если в сборке их нет) |
+| `GIRL_AGENT_PROXY` | прокси для Telegram |
+| `GIRL_AGENT_OWNER_ID` | Telegram ID её человека |
+| `GIRL_AGENT_API_PRESET` | провайдер, по умолчанию `claudehub` |
+| `GIRL_AGENT_API_KEY`, `GIRL_AGENT_BASE_URL`, `GIRL_AGENT_MODEL` | ключ, адрес, модель |
+| `GIRL_AGENT_NAME`, `GIRL_AGENT_AGE` | имя и возраст (от 18) |
+| `GIRL_AGENT_NATIONALITY`, `GIRL_AGENT_TZ` | страна (`RU`, `UA`) и часовой пояс |
+| `GIRL_AGENT_STAGE` | начальная стадия |
+| `GIRL_AGENT_COMM_PRESET` | стиль: `normal`, `cute`, `alt`, `clingy`, `chatty` |
+| `GIRL_AGENT_PERSONA` | описание характера |
+| `GIRL_AGENT_SLEEP_FROM`, `GIRL_AGENT_SLEEP_TO` | во сколько ложится и встаёт (час) |
+| `GIRL_AGENT_NIGHT_WAKE` | шанс проснуться ночью, от 0 до 1 |
+| `GIRL_AGENT_IGNORE_TENDENCY` | склонность игнорировать, 0..100 |

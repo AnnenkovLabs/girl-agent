@@ -8,6 +8,13 @@ on:
 
 permissions:
   contents: read
+  # для trusted publishing и provenance
+  id-token: write
+
+env:
+  # Ключи приложения Telegram: с ними людям не нужен my.telegram.org. На весь workflow, потому что npm publish собирает ещё раз.
+  GIRL_AGENT_TG_API_ID: ${{ secrets.GIRL_AGENT_TG_API_ID }}
+  GIRL_AGENT_TG_API_HASH: ${{ secrets.GIRL_AGENT_TG_API_HASH }}
 
 jobs:
   publish:
@@ -16,12 +23,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
           cache: npm
 
@@ -31,19 +38,32 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Test
+        run: npm test
+
       - name: Build
         run: npm run build
 
       - name: Verify tag matches package version
+        if: github.ref_type == 'tag'
         run: |
           VERSION="v$(node -p "require('./package.json').version")"
           if [ "$GITHUB_REF_NAME" != "$VERSION" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package.json version $VERSION"
+            echo "::error::Тег $GITHUB_REF_NAME не совпадает с версией в package.json ($VERSION)"
             exit 1
           fi
-        if: github.event_name == 'push'
 
+      # Сначала npm пробует trusted publishing (OIDC), если он не настроен, берёт NPM_TOKEN.
       - name: Publish to npm
-        run: npm publish
+        id: publish
+        run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Explain publish failure
+        if: failure() && steps.publish.outcome == 'failure'
+        run: |
+          MESSAGE="Пакет не опубликован. Настрой trusted publisher на npmjs.com (репозиторий $GITHUB_REPOSITORY, workflow npm-publish.yml) или обнови секрет NPM_TOKEN."
+          echo "::error title=npm publish failed::$MESSAGE"
+          echo "## npm publish не прошёл" >> "$GITHUB_STEP_SUMMARY"
+          echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"

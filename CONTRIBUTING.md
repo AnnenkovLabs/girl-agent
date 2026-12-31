@@ -1,11 +1,15 @@
 # contributing
 
 ```bash
-git clone https://github.com/TheSashaDev/girl-agent && cd girl-agent
-npm i && npm run dev
+git clone https://github.com/AnnenkovLabs/girl-agent && cd girl-agent
+npm install
+npm run dev          # сервер из исходников
+npm run dev:webui    # интерфейс (webui/) с горячей перезагрузкой
 ```
 
-перед pr — `npm run typecheck` и `npm run build`. не коммить `data/`, `dist/`, `.env`.
+нужен node.js 22.13+.
+
+перед pr: `npm run typecheck`, `npm test` и `npm run build`. не коммить `data/`, `dist/`, `.env`.
 
 перед каждой публичной обновой:
 
@@ -16,13 +20,15 @@ npm i && npm run dev
 
 публикация в npm запускается GitHub Actions workflow `Publish to npm` по тегу `v*`. В репозитории должен быть Actions secret `NPM_TOKEN`.
 
-легко добавить полезное в:
+где что лежит:
 
-- `src/presets/llm.ts` — llm-пресеты
-- `src/presets/mcp.ts` + `src/mcp/` — mcp-интеграции
-- `src/presets/names.ts` — региональные имена
-- `src/engine/` — стадии, behavior-tick, гормональная модель
+- `src/girl.ts`: движок одной девушки
+- `src/engine/`: её день (`life.ts`), чувства и стадии (`heart.ts`), промпт и разбор ответа (`mind.ts`)
+- `src/presets.ts`: провайдеры, стадии, стили общения
+- `src/db.ts`, `src/llm.ts`, `src/config.ts`: память, модели, настройки
+- `src/telegram/`, `src/web/`, `webui/`: telegram и интерфейс
+- `apps/docs/`: документация (`npm install && npm run dev`)
 
-nsfw не принимается. векторные бд и rag не принимаются. крупный рефакторинг — сначала issue.
+nsfw не принимается. векторные бд и rag не принимаются. крупный рефакторинг: сначала issue.
 
 pr идёт под mit.

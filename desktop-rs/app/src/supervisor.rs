@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use girl_agent_shared::runtime_client::{BotLauncher, BotProcess, BotSpawnConfig};
+use girl_agent_shared::webui_supervisor::WebUiNodeProcess;
 use tokio::sync::Mutex;
 
 use crate::state::AppState;
@@ -26,6 +27,9 @@ pub struct BotLaunchSpec {
 pub struct BotHandle {
     inner: Arc<Mutex<Option<Arc<BotProcess>>>>,
     state: Arc<AppState>,
+    /// WebUI без бота: живёт, пока нет ни одного профиля.
+    web_ui: Arc<std::sync::Mutex<Option<WebUiNodeProcess>>>,
+    web_port: Option<u16>,
 }
 
 impl BotHandle {
@@ -33,19 +37,43 @@ impl BotHandle {
         Self {
             inner: Arc::new(Mutex::new(None)),
             state,
+            web_ui: Arc::default(),
+            web_port: None,
         }
+    }
+
+    /// Порт, на котором процесс бота должен заодно отдавать WebUI.
+    pub fn with_web_port(mut self, port: Option<u16>) -> Self {
+        self.web_port = port;
+        self
+    }
+
+    pub fn hold_web_ui(&self, process: WebUiNodeProcess) {
+        *self.web_ui.lock().unwrap() = Some(process);
     }
 
     pub async fn start(&self, spec: BotLaunchSpec) -> Result<()> {
         // Stop existing first.
         self.stop().await;
+        // освободить порт до того, как его займёт процесс бота
+        let web_ui = self.web_ui.lock().unwrap().take();
+        if let Some(web_ui) = web_ui {
+            web_ui.shutdown(500).await;
+        }
 
         let cfg = BotSpawnConfig {
             launcher: spec.launcher,
             profile_slug: spec.profile_slug,
             cwd: spec.cwd,
             data_root: Some(spec.data_root),
-            extra_args: Vec::new(),
+            extra_args: match self.web_port {
+                Some(port) => vec![
+                    format!("--port={port}"),
+                    "--host=127.0.0.1".into(),
+                    "--no-browser".into(),
+                ],
+                None => Vec::new(),
+            },
         };
         let bot = Arc::new(BotProcess::spawn(cfg)?);
         let state = self.state.clone();
